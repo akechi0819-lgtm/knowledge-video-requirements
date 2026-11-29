@@ -66,10 +66,26 @@ jobs:
             echo 'Dry run: rsync will report changes without writing to the server.'
           fi
 
-          rsync -r --checksum --itemize-changes "${args[@]}" \
-            --include='/index.html' --include='/media/***' --exclude='*' \
-            -e "ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o ConnectTimeout=15 -i $ssh_dir/id" \
-            "$SITE_DIR/" "$DEPLOY_USER@$DEPLOY_HOST:./"
+          for attempt in 1 2 3 4 5; do
+            if rsync -r --checksum --itemize-changes "${args[@]}" \
+              --include='/index.html' --include='/media/***' --exclude='*' \
+              -e "ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o ConnectTimeout=15 -i $ssh_dir/id" \
+              "$SITE_DIR/" "$DEPLOY_USER@$DEPLOY_HOST:./" >"$ssh_dir/rsync.log" 2>&1; then
+              cat "$ssh_dir/rsync.log"
+              break
+            else
+              status=$?
+            fi
+
+            cat "$ssh_dir/rsync.log" >&2
+            if ! grep -Fq 'Another instance of rrsync is already accessing this directory.' "$ssh_dir/rsync.log" || [[ "$attempt" -eq 5 ]]; then
+              exit "$status"
+            fi
+
+            delay=$((attempt * 5))
+            echo "Remote rsync directory is busy; retrying in ${delay}s (attempt ${attempt}/5)." >&2
+            sleep "$delay"
+          done
 
       - name: Verify the deployed page, downloads and existing routes
         if: inputs.dry_run != true
