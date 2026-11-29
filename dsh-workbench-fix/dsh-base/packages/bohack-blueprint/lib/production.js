@@ -76,6 +76,8 @@ export function createProduction(workspace, config = {}) {
     catch (e) { if (e.code !== 'ENOENT') throw e }
     const film = path.join(dir, 'film')
     const scenes = path.join(dir, 'scenes')
+    const hasFilm = await exists(path.join(scenes, 'film.html'))
+    const hasDirectorPlan = await exists(path.join(dir, 'director-plan.json'))
     const sections = []
     for (const sec of production?.sections || []) {
       const id = String(sec.id || '')
@@ -90,8 +92,8 @@ export function createProduction(workspace, config = {}) {
         title: sec.title || '',
         narration: sec.narration || '',
         visual: sec.visual || '',
-        scene: hasHtml || hasJson,
-        sceneKind: hasHtml ? 'html' : hasJson ? 'json' : null,
+        scene: hasHtml || hasFilm || hasJson,
+        sceneKind: hasHtml ? 'html' : hasFilm ? 'film' : hasJson ? 'json' : null,
         audio: hasAudio,
         clip: hasClip,
       })
@@ -152,6 +154,8 @@ export function createProduction(workspace, config = {}) {
         video: await exists(path.join(film, 'final.mp4')),
         mapping: Boolean(mapping),
         verify: Boolean(verify),
+        filmScene: hasFilm,
+        directorPlan: hasDirectorPlan,
       },
       mapping,
       verify,
@@ -603,6 +607,8 @@ export function createProduction(workspace, config = {}) {
     const dir = path.join(root, state.id)
     const kinds = {
       source: path.join(dir, 'source.zip'),
+      'director-plan': path.join(dir, 'director-plan.json'),
+      'film-scene': path.join(dir, 'scenes', 'film.html'),
       'pixel-candidates': path.join(dir, 'assets', 'pixel-candidates', 'index.html'),
       video: path.join(dir, 'film', 'final.mp4'),
       mapping: path.join(dir, 'film', 'mapping.json'),
@@ -622,8 +628,9 @@ export function createProduction(workspace, config = {}) {
       }
       if (kind === 'scene') {
         const html = path.join(dir, 'scenes', `${section}.html`)
+        const filmHtml = path.join(dir, 'scenes', 'film.html')
         const structured = path.join(dir, 'scenes', `${section}.scene.json`)
-        kinds.scene = await exists(html) ? html : await exists(structured) ? structured : path.join(dir, 'scenes', `${section}.json`)
+        kinds.scene = await exists(html) ? html : await exists(filmHtml) ? filmHtml : await exists(structured) ? structured : path.join(dir, 'scenes', `${section}.json`)
       }
     }
     if (kind === 'pixel-image') {
@@ -671,7 +678,7 @@ async function writeSourceArchive(dir, kit) {
     'root = pathlib.Path(sys.argv[1])',
     'seen = set()',
     "with zipfile.ZipFile(sys.argv[2], 'w', compression=zipfile.ZIP_DEFLATED) as archive:",
-    "    for relative in ('production.json', 'brief.json', 'decisions.json', 'scenes', 'scenes/assets', 'assets', 'images', '现成素材', 'audio-cache', 'film/audio', 'timings.json', 'film/mapping.json'):",
+    "    for relative in ('production.json', 'brief.json', 'decisions.json', 'director-plan.json', 'scenes', 'scenes/assets', 'assets', 'images', '现成素材', 'audio-cache', 'film/audio', 'timings.json', 'film/mapping.json'):",
     '        source = root / relative',
     '        for file in (source.rglob("*") if source.is_dir() else [source]):',
     '            name = file.relative_to(root)',

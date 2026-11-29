@@ -10,14 +10,21 @@ import { runVideoAgent } from './video-agent.js'
 import { loadManagedSkillGuidance } from './managed-skill-guidance.js'
 import { defaultProcessGuidance } from './process-guidance.js'
 import { resolveProductionSkill } from './skill-packages.js'
+import { validateDirectorPlan, TRANSITION_TYPES, SHOT_SIZES } from './director-plan.js'
 import { appRoot as repo, childEnvironment, emitDesktopDiagnostic, resolveTool } from './runtime.js'
 import { buildCaptionCues } from '../../../../../video-kit/WORK/modules/video/captions.mjs'
-import { creditHold, creditTitles, managedStageLayout, openManagedStage } from '../../../../../video-kit/WORK/modules/video/managed-stage.mjs'
+import { buildTimelinePayload, creditHold, creditTitles, managedStageLayout, openManagedStage } from '../../../../../video-kit/WORK/modules/video/managed-stage.mjs'
+import { renderMotionPreview } from '../../../../../video-kit/WORK/modules/video/preview-motion.mjs'
 
 const exec = promisify(execFile)
 const require = createRequire(import.meta.url)
 const schema = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
 const str = { type: 'string' }
+
+async function fileExists(target) {
+  try { await stat(target); return true }
+  catch (e) { if (e.code === 'ENOENT') return false; throw e }
+}
 
 function normalizeEndpoint(baseUrl, suffix) {
   const trimmed = String(baseUrl).replace(/\/+$/, '')
@@ -64,6 +71,8 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
     }
   }
   const scenes = path.join(dir, 'scenes'), film = path.join(dir, 'film'), audio = path.join(dir, 'audio-cache')
+  const filmPath = path.join(scenes, 'film.html')
+  const directorPlanPath = path.join(dir, 'director-plan.json')
   const cwd = path.join(dir, 'video-agent')
   await Promise.all([mkdir(scenes, { recursive: true }), mkdir(cwd, { recursive: true }), mkdir(audio, { recursive: true })])
   const ids = new Set()
@@ -72,6 +81,22 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
     ids.add(section.id)
     if (previousDir && !resume) {
       try { await copyFile(path.join(previousDir, 'scenes', `${section.id}.html`), path.join(scenes, `${section.id}.html`)) }
+      catch (e) { if (e.code !== 'ENOENT') throw e }
+    }
+  }
+  const previousFilmPath = previousDir ? path.join(previousDir, 'scenes', 'film.html') : null
+  const previousHasFilm = previousFilmPath ? await fileExists(previousFilmPath) : false
+  let previousHasScenes = false
+  if (previousDir) {
+    for (const id of ids) {
+      if (await fileExists(path.join(previousDir, 'scenes', `${id}.html`))) { previousHasScenes = true; break }
+    }
+    if (!resume) {
+      if (previousHasFilm) {
+        try { await copyFile(previousFilmPath, filmPath) }
+        catch (e) { if (e.code !== 'ENOENT') throw e }
+      }
+      try { await copyFile(path.join(previousDir, 'director-plan.json'), directorPlanPath) }
       catch (e) { if (e.code !== 'ENOENT') throw e }
     }
   }
@@ -143,6 +168,7 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
       words, subtitle, captions: buildCaptionCues(subtitle, words), credits, stage }
   })
   const plans = Object.fromEntries(beats.map(beat => [beat.id, beat]))
+  const timeline = buildTimelinePayload(fps, beats)
   await writeFile(timings, JSON.stringify({ fps, beats }, null, 2))
   const prepared = { ...production, sections: production.sections.map(s => ({ ...s, scene: `${s.id}.html` })) }
   await writeFile(path.join(scenes, 'production.json'), JSON.stringify(prepared, null, 2))
@@ -152,27 +178,17 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
 
   const { installSceneRoutes } = await import(pathToFileURL(path.join(kit, 'WORK/modules/video/isolated-page.mjs')).href)
   const { chromium } = require(style.paths.playwright)
-  async function preview(id, seconds) {
-    if (!ids.has(id)) throw new Error('段号不存在')
-    if (!Number.isFinite(seconds) || seconds < 0 || seconds > plans[id].duration) throw new Error('预览时间无效')
-    await onProgress?.('预览画面')
-    const browser = await chromium.launch({ executablePath: style.paths.edge || undefined, env: childEnvironment(env, [style.paths.edge]), headless: true, args: ['--disable-webrtc', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] })
-    try {
-      const context = await browser.newContext({ viewport: { width: style.video.width, height: style.video.height }, serviceWorkers: 'block' })
-      await installSceneRoutes(context, path.join(scenes, `${id}.html`), dir, assets)
-      const page = await openManagedStage(context, style, plans[id])
-      await page.seek(seconds)
-      const image = await page.view.screenshot({ type: 'png' })
-      const previewDir = path.join(dir, 'previews')
-      await mkdir(previewDir, { recursive: true })
-      const imagePath = path.join(previewDir, `${id}-${seconds}.png`)
-      await writeFile(imagePath, image)
-      return { ok: true, image: { mimeType: 'image/png', data: image.toString('base64') }, imagePath, id, seconds }
-    } finally { await browser.close() }
-  }
   let submission
   let composed = false
   const revised = new Set()
+  async function hasSavedFilm() {
+    try { return Boolean((await readFile(filmPath, 'utf8')).trim()) }
+    catch (e) { if (e.code === 'ENOENT') return false; throw e }
+  }
+  async function hasSavedDirectorPlan() {
+    try { return Boolean(JSON.parse(await readFile(directorPlanPath, 'utf8'))) }
+    catch (e) { if (e.code === 'ENOENT' || e instanceof SyntaxError) return false; throw e }
+  }
   async function listSavedScenes() {
     const saved = []
     for (const id of ids) {
@@ -182,16 +198,105 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
     }
     return saved
   }
-  function resumeInstructions(saved) {
+  let activeMode = (await hasSavedFilm()) ? 'film' : 'scenes'
+
+  async function preview(id, seconds) {
+    if (!ids.has(id)) throw new Error('段号不存在')
+    if (!Number.isFinite(seconds) || seconds < 0 || seconds > plans[id].duration) throw new Error('预览时间无效')
+    await onProgress?.('预览画面')
+    const useFilm = activeMode === 'film' || (!(await fileExists(path.join(scenes, `${id}.html`))) && await hasSavedFilm())
+    const sceneTarget = useFilm ? filmPath : path.join(scenes, `${id}.html`)
+    const planForPreview = useFilm ? { ...plans[id], role: 'prepared_film', timeMode: 'global' } : plans[id]
+    const browser = await chromium.launch({ executablePath: style.paths.edge || undefined, env: childEnvironment(env, [style.paths.edge]), headless: true, args: ['--disable-webrtc', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] })
+    try {
+      const context = await browser.newContext({ viewport: { width: style.video.width, height: style.video.height }, serviceWorkers: 'block' })
+      await installSceneRoutes(context, sceneTarget, dir, assets)
+      const page = await openManagedStage(context, style, planForPreview, { fps, beats, fullBeats: beats })
+      await page.seek(seconds)
+      const image = await page.view.screenshot({ type: 'png' })
+      const previewDir = path.join(dir, 'previews')
+      await mkdir(previewDir, { recursive: true })
+      const imagePath = path.join(previewDir, `${id}-${seconds}.png`)
+      await writeFile(imagePath, image)
+      return { ok: true, image: { mimeType: 'image/png', data: image.toString('base64') }, imagePath, id, seconds }
+    } finally { await browser.close() }
+  }
+
+  async function previewMotion({ mode, id, times, fromId, toId }) {
+    await onProgress?.('预览画面')
+    const filmReady = await hasSavedFilm()
+    const useFilm = activeMode === 'film' ? filmReady : (!id || !(await fileExists(path.join(scenes, `${id}.html`)))) && filmReady
+    return renderMotionPreview({
+      chromium,
+      executablePath: style.paths.edge || undefined,
+      launchEnv: childEnvironment(env, [style.paths.edge]),
+      style,
+      dir,
+      scenesDir: scenes,
+      assets,
+      beats,
+      fps,
+      mode,
+      id,
+      times,
+      fromId,
+      toId,
+      filmMode: useFilm,
+      previewDir: path.join(dir, 'previews'),
+    })
+  }
+
+  function resumeInstructions(saved, savedFilm = false, savedPlan = false) {
+    if (savedFilm) {
+      return `本次从中断处继续。已保存全片连续舞台 scenes/film.html${savedPlan ? ' 及全局导演总谱 director-plan.json' : ''}。默认复用已保存内容，仅需修改或核对时调用 read_saved_film；完成 preview_motion 抽检并修正问题后调用 submit。`
+    }
     return `本次从中断处继续。已保存的段落：${JSON.stringify(saved)}；尚未保存的段落：${JSON.stringify([...ids].filter(id => !saved.includes(id)))}。先补写缺失的段落，默认复用已保存段落，不逐段读回 HTML；只有为了衔接缺失段落或修正已发现的问题才调用 read_saved_scene。`
   }
+  const savedFilmAtStart = resume ? await hasSavedFilm() : false
+  const savedPlanAtStart = resume ? await hasSavedDirectorPlan() : false
   const savedScenes = resume ? await listSavedScenes() : []
-  if (previousDir && feedback) for (const id of savedScenes) {
-    const html = await readFile(path.join(scenes, `${id}.html`), 'utf8')
-    let baseline
-    try { baseline = await readFile(path.join(previousDir, 'scenes', `${id}.html`), 'utf8') }
-    catch (e) { if (e.code !== 'ENOENT') throw e }
-    if (html !== baseline) revised.add(id)
+  if (previousDir && feedback) {
+    if (savedFilmAtStart) {
+      const html = await readFile(filmPath, 'utf8')
+      let baseline
+      try { baseline = await readFile(previousFilmPath, 'utf8') }
+      catch (e) { if (e.code !== 'ENOENT') throw e }
+      if (html !== baseline) revised.add('__film__')
+    }
+    for (const id of savedScenes) {
+      const html = await readFile(path.join(scenes, `${id}.html`), 'utf8')
+      let baseline
+      try { baseline = await readFile(path.join(previousDir, 'scenes', `${id}.html`), 'utf8') }
+      catch (e) { if (e.code !== 'ENOENT') throw e }
+      if (html !== baseline) revised.add(id)
+    }
+  }
+  async function writeDirectorPlan(plan) {
+    if (submission || composed) throw new Error('正在合成或已完成成片，不能继续修改导演总谱')
+    const summary = validateDirectorPlan(plan, beats)
+    await onProgress?.('制定导演总谱')
+    const pending = path.join(dir, '.director-plan-' + randomUUID() + '.tmp')
+    await writeFile(pending, JSON.stringify(plan, null, 2) + '\n')
+    await rename(pending, directorPlanPath)
+    return { ok: true, file: 'director-plan.json', summary }
+  }
+  async function writeFilm({ html }) {
+    if (submission || composed) throw new Error('正在合成或已完成成片，不能继续修改画面')
+    if (typeof html !== 'string' || !html.trim()) throw new Error('HTML 为空')
+    if (!(await hasSavedDirectorPlan())) throw new Error('请先调用 write_director_plan 落盘全局导演总谱，再编写全片连续舞台 film.html')
+    if (previousDir && feedback) {
+      let baseline
+      try { baseline = await readFile(previousFilmPath, 'utf8') }
+      catch (e) { if (e.code !== 'ENOENT') throw e }
+      if (html === baseline) revised.delete('__film__')
+      else revised.add('__film__')
+    }
+    await onProgress?.('编写画面')
+    const pending = path.join(dir, '.film-scene-' + randomUUID() + '.tmp')
+    await writeFile(pending, html)
+    await rename(pending, filmPath)
+    activeMode = 'film'
+    return { ok: true, mode: 'film', file: 'scenes/film.html' }
   }
   async function writeScene({ id, html }) {
     if (submission || composed) throw new Error('正在合成或已完成成片，不能继续修改画面')
@@ -209,11 +314,24 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
     const pending = path.join(dir, '.scene-' + randomUUID() + '.tmp')
     await writeFile(pending, html)
     await rename(pending, target)
+    activeMode = 'scenes'
     return { ok: true }
   }
   async function submitFilm(signal) {
     if (previousDir && feedback && revised.size === 0) throw new Error('本次要求返工。请先按意见修改对应段落，再合成。')
-    for (const id of ids) await stat(path.join(scenes, `${id}.html`))
+    const useFilm = activeMode === 'film' && await hasSavedFilm()
+    if (useFilm) {
+      await stat(filmPath)
+      const filmBeats = beats.map(beat => ({ ...beat, role: 'prepared_film', timeMode: 'global' }))
+      await writeFile(timings, JSON.stringify({ fps, beats: filmBeats }, null, 2))
+      const preparedFilm = { ...production, sceneMode: 'film', film: 'film.html', sections: production.sections.map(s => ({ ...s, scene: 'film.html', timeMode: 'global' })) }
+      await writeFile(path.join(scenes, 'production.json'), JSON.stringify(preparedFilm, null, 2))
+    } else {
+      for (const id of ids) await stat(path.join(scenes, `${id}.html`))
+      const sceneBeats = beats.map(({ timeMode: _tm, ...beat }) => ({ ...beat, role: 'prepared_html' }))
+      await writeFile(timings, JSON.stringify({ fps, beats: sceneBeats }, null, 2))
+      await writeFile(path.join(scenes, 'production.json'), JSON.stringify(prepared, null, 2))
+    }
     await onProgress?.('配音与渲染')
     await measure('render-compose', () => auditedExec(process.execPath, [path.join(kit, 'WORK/modules/video/pipeline.mjs'), '--prepared', path.join(scenes, 'production.json'), '--out', pendingFilm, '--voice', voice, '--timings', timings], { signal, env: { ...env, VIDEO_TTS_CACHE_DIR: audio, VIDEO_RESUME: '1' }, maxBuffer: 32 * 1024 * 1024 }))
     await onProgress?.('自动质检')
@@ -231,23 +349,83 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
     submission = submitFilm(signal).catch(error => { submission = undefined; throw error })
     return submission
   }
+  const directorPlanSchema = schema({
+    world: { type: 'string', description: '全片唯一视觉世界观（1 句话）与坐标空间规划' },
+    paletteSemantics: { type: 'object', description: '全片统一颜色语义映射（颜色 -> 固定概念）', additionalProperties: str },
+    persistentCast: {
+      type: 'array',
+      description: '全片复用的 2-5 个常驻核心对象/道具清单',
+      items: schema({
+        id: str,
+        name: str,
+        visualForm: str,
+        appearsInBeats: { type: 'array', items: str },
+      }),
+    },
+    transitions: {
+      type: 'array',
+      description: '相邻段落 from -> to 的显式跨段桥接方案（长度等于 beats.length - 1）',
+      items: schema({
+        from: str,
+        to: str,
+        type: { type: 'string', enum: [...TRANSITION_TYPES] },
+        carryOverIds: { type: 'array', items: str },
+        description: str,
+      }),
+    },
+    beatDirections: {
+      type: 'array',
+      description: '每段的景别、核心动词动作链与留白停顿安排',
+      items: {
+        type: 'object',
+        properties: {
+          beatId: str,
+          shotSize: { type: 'string', enum: [...SHOT_SIZES] },
+          actions: { type: 'array', items: str },
+          pause: { type: 'boolean' },
+        },
+        required: ['beatId', 'shotSize', 'actions'],
+        additionalProperties: false,
+      },
+    },
+  })
+  const previewMotionSchema = {
+    type: 'object',
+    properties: {
+      mode: { type: 'string', enum: ['beat', 'transition'] },
+      id: { type: 'string', description: 'mode=beat 时的段落编号（id 或 B 段号）' },
+      times: { type: 'array', items: { type: 'number' }, description: '可选，mode=beat 时自定义 1-4 个段内局部秒数' },
+      fromId: { type: 'string', description: 'mode=transition 时的前一段编号' },
+      toId: { type: 'string', description: 'mode=transition 时的后一段编号（须与 fromId 相邻）' },
+    },
+    required: ['mode'],
+    additionalProperties: false,
+  }
   const tools = [
-    { name: 'tts_durations', description: '读取各段真实配音时长（秒）', parameters: schema({}), execute: async () => ({ durations, plans }) },
-    { name: 'write_scene', description: '写入一个 beat 的局部 HTML，包含 #stage、可见镜头的 data-shot-id 和局部 window.seek(t)', parameters: schema({ id: str, html: str }), execute: writeScene },
-    { name: 'preview', description: '先用 write_scene 写入该段完整 HTML，再调用本工具渲染并查看该段某秒截图', parameters: schema({ id: str, seconds: { type: 'number' } }), execute: ({ id, seconds }) => preview(id, seconds) },
+    { name: 'tts_durations', description: '读取各段真实配音时长（秒）与完整全局时间轴 timeline', parameters: schema({}), execute: async () => ({ durations, plans, timeline }) },
+    { name: 'write_director_plan', description: '写任何画面代码前先落盘并校验全局导演总谱 director-plan.json（唯一世界观、色彩语义、2-5 个常驻对象、相邻段衔接与景别曲线）', parameters: directorPlanSchema, execute: writeDirectorPlan },
+    { name: 'write_film', description: '写入全片单一连续舞台 scenes/film.html：使用 window.JJStage 与全局 window.seek(t) 驱动同一世界内的运镜、物理弹簧与跨段连续衔接', parameters: schema({ html: str }), execute: writeFilm },
+    { name: 'preview_motion', description: '单次多帧采样并输出 2x2 PNG 接触表：mode=beat 查段内动作，mode=transition 查相邻两段边界衔接是否丝滑', parameters: previewMotionSchema, execute: previewMotion },
+    { name: 'write_scene', description: '兼容/降级工具：写入单个 beat 的局部 HTML，包含 #stage、可见镜头的 data-shot-id 和局部 window.seek(t)', parameters: schema({ id: str, html: str }), execute: writeScene },
+    { name: 'preview', description: '兼容单帧预览工具：渲染并查看指定段落某秒截图', parameters: schema({ id: str, seconds: { type: 'number' } }), execute: ({ id, seconds }) => preview(id, seconds) },
     { name: 'submit', description: '完成预览检查后调用：按真实配音渲染、合成并质检，通过后提交成片。失败会报错，不会提交。', parameters: schema({}), execute: submit },
   ]
   if (skillPackage) tools.push({
     name: 'read_skill_file', description: '读取选中 Skill 目录内的相关文本参考，使用相对于 SKILL.md 的路径',
     parameters: schema({ file: str }), execute: async ({ file }) => ({ file, text: await skillPackage.readSkillFile(file) }),
   })
+  tools.push({ name: 'read_saved_film', description: '读取本次任务已保存的连续舞台 scenes/film.html', parameters: schema({}), execute: async () => ({ html: await readFile(filmPath, 'utf8') }) })
   tools.push({ name: 'read_saved_scene', description: '读取本次任务已经保存的段落 HTML，继续编辑或预览', parameters: schema({ id: str }), execute: async ({ id }) => { if (!ids.has(id)) throw new Error('段号不存在'); return { id, html: await readFile(path.join(scenes, `${id}.html`), 'utf8') } } })
-  if (previousDir) tools.push({ name: 'read_previous_scene', description: '读取上一版对应段落的 HTML，供按意见修改', parameters: schema({ id: str }), execute: async ({ id }) => { if (!ids.has(id)) throw new Error('段号不存在'); return { id, html: await readFile(path.join(previousDir, 'scenes', `${id}.html`), 'utf8') } } })
+  if (previousDir && previousHasFilm) tools.push({ name: 'read_previous_film', description: '读取上一版全片连续舞台 scenes/film.html，供按意见修改', parameters: schema({}), execute: async () => ({ html: await readFile(previousFilmPath, 'utf8') }) })
+  if (previousDir && (!previousHasFilm || previousHasScenes)) tools.push({ name: 'read_previous_scene', description: '读取上一版对应段落的 HTML，供按意见修改', parameters: schema({ id: str }), execute: async ({ id }) => { if (!ids.has(id)) throw new Error('段号不存在'); return { id, html: await readFile(path.join(previousDir, 'scenes', `${id}.html`), 'utf8') } } })
   const { skill: _skill, style: _style, ...blueprint } = production
-  const prompt = `你是视频制作 Agent。制作方法 ${selectedPackage?.name || skillName} 已载入下文，不必重复调用 skill。保留方法中的讲述、设计与旁白对位标准；执行流程以本次网页制作契约为准：需求、蓝图和风格已确认，配音已生成；不重新选题、改旁白、提问或请求逐项确认，不执行本机脚本、不使用其他引擎。Skill 的历史个人偏好不代表本次用户要求。用工具为每个蓝图 beat 创作独立 HTML/CSS/JS，只定义局部画面和动效。write_scene 的 id 取该段工具编号，主舞台 #stage 使用 window.__PLAN__.stage.width 和 height。宿主提供字幕区与所选风格声明的顶部栏／片尾；模型只在 Main Stage 内创作，保留解释内容所需的标注，避免把字幕、章节栏或出处栏再画进场景。用 data-protected-text 注册必须可读的关键文字块，确保可见时完全位于舞台内且彼此不重叠。给该 beat 实际可见的镜头容器（可以是 #stage 本身）标记 data-shot-id，值是 window.__PLAN__.beatId 对应的蓝图 B 段号；标记应跟随实际画面，不能用隐藏占位元素。window.seek(t) 接收本段局部秒数，用 window.__PLAN__.words（配音后端有逐字时间时提供，offset 相对旁白起点）或 window.__PLAN__.subtitle 对齐局部动作。把旁白说到的关键变化当成动作的时序锚点；演示两轮结果时，标清各自的条件和结果，切到新一轮时同步更新对应标记与结果。旁白、段落顺序、时长、总时间轴、混音与交付由宿主控制。用 tts_durations 取实际配音时间，先 preview 检查画面和中途状态，必要时修正，再调用 submit 完成渲染、质检和提交；技术质检不代表已经完成事实核验或 OCR。图片通过 ../assets/文件名 或 ../现成素材/文件名引用；可用图片非空时优先复用；识别度不足、自带冲突 HUD 或无法演示动作时，按统一画风替换或重画。可用图片为空时直接用 HTML/SVG/CSS 创作画面。每个 beat 让观众看见蓝图中的具体对象发生什么变化，服从事实和已确认旁白。把出处保留在蓝图 facts 和宿主片尾，镜头内避免反复排免责声明、道德说教、逐屏学术脚注与「画面为示意」牌。准确性所需的限定照常保留。\n完整制作方法：\n${skillPackage?.prompt || skillText}\n蓝图：${JSON.stringify(blueprint)}\n可用图片：${JSON.stringify(assets)}\n视觉风格：${JSON.stringify(production.style || null)}\n修改意见：${feedback || '无'}${previousDir ? '\n本次为根据意见重新制作，可用 read_previous_scene 查看上一版对应段落。' : ''}`
-  const taskPrompt = `${prompt}${resume ? `\n${resumeInstructions(savedScenes)}` : ''}\n按蓝图与视觉规则创作 HTML/CSS/JS。\n本次执行顺序：tts_durations → ${resume ? '检查并补齐所有段落' : 'write_scene 写完全部段落'} → 每段只 preview 一张代表性画面 → submit 渲染、基础检查并提交。默认只审一轮；仅自动修复脚本或播放错误、主体缺失、严重遮挡，修复后只复查受影响段。实际脚本错误继续修到可运行，不因已经改过一轮就停止；静帧、装饰、排版偏好和审美建议只作提示，不拦交片、不自动返工。上述方法用于创作指导，不增加额外审稿轮次或用户确认。`
+  const reworkNote = !previousDir ? '' : previousHasFilm
+    ? '\n本次为根据意见重新制作，可用 read_previous_film 查看上一版全片连续舞台 scenes/film.html。'
+    : '\n本次为根据意见重新制作，可用 read_previous_scene 查看上一版对应段落。'
+  const prompt = `你是视频制作 Agent。制作方法 ${selectedPackage?.name || skillName} 已载入下文，不必重复调用 skill。保留方法中的讲述、设计与旁白对位标准；执行流程以本次网页制作契约为准：需求、蓝图和风格已确认，配音已生成；不重新选题、改旁白、提问或请求逐项确认，不执行本机脚本、不使用其他引擎。Skill 的历史个人偏好不代表本次用户要求。优先用 write_director_plan 落盘全局导演总谱，再用 write_film 创作全片单一连续舞台 scenes/film.html（共享同一视觉世界与常驻对象，消除跨段硬切）；仅在特殊兼容场景下回退到逐段 write_scene。主舞台 #stage 使用 window.__PLAN__.stage.width 和 height。宿主提供字幕区与所选风格声明的顶部栏／片尾；模型只在 Main Stage 内创作，保留解释内容所需的标注，避免把字幕、章节栏或出处栏再画进场景。用 data-protected-text 注册必须可读的关键文字块，确保可见时完全位于舞台内且彼此不重叠。给实际可见的镜头容器（在 film.html 中推荐直接标在 #stage 上并每帧调用 window.JJStage.syncShotId(stageEl, t)）标记 data-shot-id，值是当前时刻对应的蓝图 B 段号；标记应跟随实际画面，不能用隐藏占位元素。在连续舞台 scenes/film.html 中，window.seek(t) 接收全片全局秒数 t，宿主已自动注入 window.__TIMELINE__（含 fps、totalDuration、beats）与离线确定性动效底座 window.JJStage：请充分使用 JJStage.createCamera（对数空间虚拟摄影机，禁止给被缩放元素加 will-change）、JJStage.spring / springTrack（闭式物理弹簧）、JJStage.stagger（错峰入场）、JJStage.strokeReveal（SVG 路径生长）、JJStage.swapOpacity（交替淡入淡出避免重叠）、JJStage.beatAt / beatProgress / wordTime（按旁白词级时间锚点触发变化）与 JJStage.syncShotId。严格遵守反 PPT 与确定性红线：禁止每段清屏重画，禁止纯线性匀速位移，禁止用“静态方框 + 箭头 + 标签”敷衍旁白动词（画面必须真正演出旁白动词对应的机制变化，每段保持景别变化或微动态）；严禁引入外网 CDN，所有画面状态必须是时间 t 的纯函数，禁止 requestAnimationFrame、setTimeout、Date.now()、无种子 Math.random()（改用 JJStage.hash01）和 CSS transition/animation。演示两轮结果时，标清各自的条件和结果，切到新一轮时同步更新对应标记与结果。旁白、段落顺序、时长、总时间轴、混音与交付由宿主控制。图片通过 ../assets/文件名 或 ../现成素材/文件名引用；可用图片非空时优先复用；识别度不足、自带冲突 HUD 或无法演示动作时，按统一画风替换或重画。可用图片为空时直接用 HTML/SVG/CSS 创作画面。每个 beat 让观众看见蓝图中的具体对象发生什么变化，服从事实和已确认旁白。把出处保留在蓝图 facts 和宿主片尾，镜头内避免反复排免责声明、道德说教、逐屏学术脚注与「画面为示意」牌。准确性所需的限定照常保留。技术质检不代表已经完成事实核验或 OCR。\n完整制作方法：\n${skillPackage?.prompt || skillText}\n蓝图：${JSON.stringify(blueprint)}\n可用图片：${JSON.stringify(assets)}\n视觉风格：${JSON.stringify(production.style || null)}\n修改意见：${feedback || '无'}${reworkNote}`
+  const taskPrompt = `${prompt}${resume ? `\n${resumeInstructions(savedScenes, savedFilmAtStart, savedPlanAtStart)}` : ''}\n按蓝图与视觉规则创作连续舞台 HTML/CSS/JS。\n本次标准执行顺序：1. tts_durations 获取真实配音时长与全局时间轴 → 2. write_director_plan 制定并校验全局导演总谱（单一世界、色彩语义、2-5 个常驻对象、跨段桥接、景别曲线）→ 3. ${resume ? '检查并完善已保存的连续舞台（或补齐缺失段落）' : 'write_film 用 window.JJStage 编写全片单一连续舞台 scenes/film.html'} → 4. preview_motion 抽检关键段落动作（mode="beat"）和核心段间交界（mode="transition"），若发现硬切闪跳、动作未发生、文字重叠或构图空洞，修正 film.html 并复查受影响区域 → 5. submit 渲染、自动质检并提交。默认只审一轮；仅自动修复脚本或播放错误、硬切闪跳、动作缺失、主体缺失或严重遮挡，实际脚本错误继续修到可运行；静帧装饰与主观审美建议不拦交片、不新增用户确认。`
   await measure('agent', () => runVideoAgent({ ctx, sessionId, cwd, model, provider, reasoningEffort, prompt: taskPrompt, tools, onProgress, onTiming: timing,
-    retryInstruction: async () => `${resumeInstructions(await listSavedScenes())} 完成尚未做的画面预览检查后调用 submit；沿用已生成的配音。`,
+    retryInstruction: async () => `${resumeInstructions(await listSavedScenes(), await hasSavedFilm(), await hasSavedDirectorPlan())} 完成尚未做的动态/衔接预览检查后调用 submit；沿用已生成的配音。`,
   }))
   if (!composed) throw new Error('视频 Agent 未完成成片')
   return { scenes, film }

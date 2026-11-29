@@ -10,9 +10,10 @@ import STYLE, { MODULE_DIR } from './style.mjs';
 import { FF, assertClipPlayable, runRetry } from './ffmpeg.mjs';
 import { installSceneRoutes } from './isolated-page.mjs';
 import { childEnvironment, runtimePaths, writablePath } from './runtime.mjs';
-import { openManagedStage } from './managed-stage.mjs';
+import { buildTimelinePayload, isGlobalTimePlan, openManagedStage } from './managed-stage.mjs';
 
 const require = createRequire(import.meta.url);
+const stageSdkSource = fs.readFileSync(new URL('./stage-sdk.js', import.meta.url), 'utf8');
 
 function loadPlaywright() {
   const p = STYLE.paths.playwright;
@@ -21,30 +22,10 @@ function loadPlaywright() {
   return require(p);
 }
 
-export async function renderSegment(plan, audioFile, outDir) {
-  const runtime = runtimePaths();
-  const app = process.env.JIANGJIE_APP_ROOT && runtime.app;
-  writablePath(outDir, app);
-  const useCache = runtime.cache && (process.platform === 'win32' || process.env.JIANGJIE_CACHE_DIR);
-  if (!useCache) return renderToClip(plan, audioFile, outDir, path.join(outDir, 'frames', plan.id));
-  const tmp = writablePath(path.join(runtime.cache, 'tmp'), app);
-  fs.mkdirSync(tmp, { recursive: true });
-  const framesDir = fs.mkdtempSync(path.join(tmp, 'frames-'));
-  try {
-    return await renderToClip(plan, audioFile, outDir, framesDir);
-  } finally {
-    fs.rmSync(framesDir, { recursive: true, force: true, maxRetries: 3 });
-  }
-}
-
-async function renderToClip(plan, audioFile, outDir, framesDir) {
-  const { width, height, fps } = STYLE.video;
-  fs.mkdirSync(framesDir, { recursive: true });
-  for (const f of fs.readdirSync(framesDir)) fs.unlinkSync(path.join(framesDir, f));
-
+export async function launchRenderBrowser() {
   const { chromium } = loadPlaywright();
   if (!STYLE.paths.edge) throw new Error('no Edge/Chrome/Chromium executable found; set VIDEO_EDGE_PATH or VIDEO_BROWSER to a browser executable');
-  const browser = await chromium.launch({
+  return chromium.launch({
     executablePath: STYLE.paths.edge,
     env: childEnvironment(process.env, [STYLE.paths.edge]),
     headless: true,
@@ -59,35 +40,73 @@ async function renderToClip(plan, audioFile, outDir, framesDir) {
       ...(process.env.VIDEO_ASSET_MANIFEST ? ['--disable-webrtc', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : []),
     ],
   });
+}
+
+export async function renderSegment(plan, audioFile, outDir, options = {}) {
+  const runtime = runtimePaths();
+  const app = process.env.JIANGJIE_APP_ROOT && runtime.app;
+  writablePath(outDir, app);
+  const useCache = runtime.cache && (process.platform === 'win32' || process.env.JIANGJIE_CACHE_DIR);
+  if (!useCache) return renderToClip(plan, audioFile, outDir, path.join(outDir, 'frames', plan.id), options);
+  const tmp = writablePath(path.join(runtime.cache, 'tmp'), app);
+  fs.mkdirSync(tmp, { recursive: true });
+  const framesDir = fs.mkdtempSync(path.join(tmp, 'frames-'));
+  try {
+    return await renderToClip(plan, audioFile, outDir, framesDir, options);
+  } finally {
+    fs.rmSync(framesDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+async function renderToClip(plan, audioFile, outDir, framesDir, options = {}) {
+  const { width, height, fps } = STYLE.video;
+  fs.mkdirSync(framesDir, { recursive: true });
+  for (const f of fs.readdirSync(framesDir)) fs.unlinkSync(path.join(framesDir, f));
+
+  const sharedBrowser = options.browser || (typeof options.getBrowser === 'function' ? await options.getBrowser() : null);
+  const ownsBrowser = !sharedBrowser;
+  const browser = sharedBrowser || await launchRenderBrowser();
 
   const t0 = Date.now();
   let captured = 0;
-  const fractions = plan.beatId ? [0.25, 0.75] : [];
+  const fractions = plan.stage && plan.beatId ? [0.25, 0.75] : [];
   const samples = [];
   const stillsDir = path.join(outDir, 'stills');
   if (fractions.length) fs.mkdirSync(stillsDir, { recursive: true });
   const staticLeadFrames = plan.targetNames?.length ? Math.ceil(plan.audioStart * fps) : 0;
+  const contexts = [];
   try {
     const pageCount = Math.max(1, STYLE.capture.pages);
     const pages = [];
+    const globalTime = isGlobalTimePlan(plan);
+    const timelinePayload = options.timeline?.beats?.length
+      ? buildTimelinePayload(options.timeline.fps ?? fps, options.timeline.beats)
+      : buildTimelinePayload(fps, [plan]);
     for (let i = 0; i < pageCount; i++) {
       const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, serviceWorkers: 'block' });
+      contexts.push(context);
       if (process.env.VIDEO_ASSET_MANIFEST) {
         const manifest = JSON.parse(fs.readFileSync(process.env.VIDEO_ASSET_MANIFEST, 'utf8'));
         await installSceneRoutes(context, plan.scenePath, manifest.root, manifest.assets);
       }
       if (plan.stage) {
-        pages.push(await openManagedStage(context, STYLE, plan));
+        pages.push(await openManagedStage(context, STYLE, plan, options.timeline));
       } else {
         const pg = await context.newPage();
-        // scene.html needs STYLE and PLAN while its own script executes.
-        await pg.addInitScript(([style, pl]) => {
-          window.STYLE = style; window.__PLAN__ = pl;
-          if (pl.role === "prepared_html") { window.RTCPeerConnection = undefined; window.webkitRTCPeerConnection = undefined; }
-        }, [STYLE, plan]);
+        // scene.html needs STYLE, PLAN, TIMELINE and JJStage while its own script executes.
+        await pg.addInitScript(([style, pl, tl]) => {
+          window.STYLE = style; window.__PLAN__ = pl; window.__TIMELINE__ = tl;
+          if (pl.role === "prepared_html" || pl.role === "prepared_film") { window.RTCPeerConnection = undefined; window.webkitRTCPeerConnection = undefined; }
+        }, [STYLE, plan, timelinePayload]);
+        if (plan.role === 'prepared_html' || plan.role === 'prepared_film' || globalTime) {
+          await pg.addInitScript(stageSdkSource);
+        }
         await pg.goto(process.env.VIDEO_ASSET_MANIFEST ? 'https://video.invalid/scenes/scene.html' : pathToFileURL(plan.scenePath || path.join(MODULE_DIR, 'scene.html')).href);
         await pg.waitForFunction('typeof window.seek === "function" && !!window.__PLAN__ && !!window.STYLE');
-        pages.push({ view: pg.locator('#stage'), seek: t => pg.evaluate(seconds => window.seek(seconds), t) });
+        pages.push({
+          view: pg.locator('#stage'),
+          seek: t => pg.evaluate(seconds => window.seek(seconds), globalTime ? (plan.start ?? 0) + t : t),
+        });
       }
     }
 
@@ -122,7 +141,8 @@ async function renderToClip(plan, audioFile, outDir, framesDir) {
       }
     }
   } finally {
-    await browser.close();
+    await Promise.allSettled(contexts.map(ctx => ctx.close()));
+    if (ownsBrowser) await browser.close();
   }
   const captureMs = Date.now() - t0;
 

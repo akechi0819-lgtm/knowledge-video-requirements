@@ -1,9 +1,45 @@
 // The host page and the model's scene live in separate origins. The iframe is
 // the Main Stage viewport, so even viewport-relative scene elements are clipped.
+import fs from 'node:fs';
+
 const sceneUrl = 'https://video.invalid/scenes/scene.html';
+const stageSdkSource = fs.readFileSync(new URL('./stage-sdk.js', import.meta.url), 'utf8');
 const topHeight = 56;
 const subtitleHeight = 112;
 export const creditHold = 3;
+
+export function buildTimelinePayload(fps, beats) {
+  const normalizedBeats = (beats || []).map(beat => {
+    const start = Number.isFinite(beat?.start) ? beat.start : 0;
+    const duration = Number.isFinite(beat?.duration)
+      ? beat.duration
+      : (Number.isFinite(beat?.end) ? Math.max(0, beat.end - start) : 0);
+    const end = Number.isFinite(beat?.end) ? beat.end : start + duration;
+    const audioStart = Number.isFinite(beat?.audioStart)
+      ? beat.audioStart
+      : (Number.isFinite(beat?.subtitle?.start) ? beat.subtitle.start : 0);
+    const audioDuration = Number.isFinite(beat?.audioDuration)
+      ? beat.audioDuration
+      : (Number.isFinite(beat?.subtitle?.end) ? Math.max(0, beat.subtitle.end - audioStart) : 0);
+    return {
+      id: beat.id,
+      beatId: beat.beatId || beat.id,
+      start,
+      end,
+      duration,
+      audioStart,
+      audioDuration,
+      words: Array.isArray(beat.words) ? beat.words : [],
+      subtitle: beat.subtitle || null,
+    };
+  });
+  const totalDuration = normalizedBeats.length ? normalizedBeats[normalizedBeats.length - 1].end : 0;
+  return { fps, totalDuration, beats: normalizedBeats };
+}
+
+export function isGlobalTimePlan(plan) {
+  return Boolean(plan && (plan.role === 'prepared_film' || plan.timeMode === 'global'));
+}
 
 export function managedStageLayout(video, { topBar = false, tailCard = true } = {}) {
   return {
@@ -80,17 +116,30 @@ function updateShell(root, { title, caption, credit }) {
   }
 }
 
-export async function openManagedStage(context, style, plan) {
+export async function openManagedStage(context, style, plan, timeline = null) {
   const page = await context.newPage();
   const { width, height, topBar } = plan.stage;
   const sceneStyle = { ...style, video: { ...style.video, width, height } };
-  await page.addInitScript(([s, p, origin]) => {
+  const timelinePayload = timeline?.beats?.length
+    ? buildTimelinePayload(timeline.fps ?? style.video.fps, timeline.beats)
+    : buildTimelinePayload(style.video.fps, [plan]);
+  const fullBeats = Array.isArray(timeline?.fullBeats) && timeline.fullBeats.length
+    ? timeline.fullBeats
+    : Array.isArray(timeline?.beats) && timeline.beats.length
+      ? timeline.beats
+      : [plan];
+  const globalTime = isGlobalTimePlan(plan);
+
+  await page.addInitScript(([s, p, tl, origin]) => {
     if (location.href !== origin) return;
     window.STYLE = s;
     window.__PLAN__ = p;
+    window.__TIMELINE__ = tl;
     window.RTCPeerConnection = undefined;
     window.webkitRTCPeerConnection = undefined;
-  }, [sceneStyle, plan, sceneUrl]);
+  }, [sceneStyle, plan, timelinePayload, sceneUrl]);
+  await page.addInitScript(`(function(origin){if(location.href!==origin)return;\n${stageSdkSource}\n})(${JSON.stringify(sceneUrl)});`);
+
   await page.setContent(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
     html,body{margin:0;width:100%;height:100%;overflow:hidden}
     #host-frame{width:${style.video.width}px;height:${style.video.height}px;display:flex;flex-direction:column;overflow:hidden;background:#fff}
@@ -106,19 +155,52 @@ export async function openManagedStage(context, style, plan) {
     <footer><span></span></footer></div>`);
   const scene = page.frame({ url: sceneUrl });
   if (!scene) throw new Error('未加载主舞台镜头页面');
-  await scene.waitForFunction('typeof window.seek === "function" && !!window.__PLAN__ && !!window.STYLE');
+  await scene.waitForFunction('typeof window.seek === "function" && !!window.__PLAN__ && !!window.STYLE && !!window.__TIMELINE__ && !!window.JJStage');
+  await scene.evaluate(() => { window.JJStage?.installDeterministicReset?.(document); });
   const stage = scene.locator('#stage');
   const view = page.locator('#host-frame');
+
+  function findBeatForGlobal(t) {
+    const eps = 1e-6;
+    for (const beat of fullBeats) {
+      const start = beat.start ?? 0;
+      const end = beat.end ?? (start + (beat.duration ?? 0));
+      if (t >= start - eps && t < end - eps) return beat;
+    }
+    return fullBeats[fullBeats.length - 1] || plan;
+  }
+
+  async function seekWithBeat(activePlan, localT, sceneTime) {
+    const captions = activePlan.captions || [];
+    const credits = activePlan.credits || [];
+    const caption = captions.find(cue => localT >= cue.start && localT < cue.end)?.text || '';
+    const credit = credits.find(cue => localT >= cue.start && localT < cue.end)?.text || '';
+    try {
+      await Promise.all([
+        stage.evaluate(seekScene, sceneTime),
+        view.evaluate(updateShell, { title: activePlan.title || activePlan.id || '', caption, credit }),
+      ]);
+    } catch (error) {
+      throw new Error(`[${activePlan.beatId || activePlan.id}] ${localT.toFixed(3)}s：${error.message}`);
+    }
+  }
+
   return {
     view,
-    async seek(t) {
-      const caption = plan.captions.find(cue => t >= cue.start && t < cue.end)?.text || '';
-      const credit = plan.credits?.find(cue => t >= cue.start && t < cue.end)?.text || '';
-      try {
-        await Promise.all([stage.evaluate(seekScene, t), view.evaluate(updateShell, { title: plan.title, caption, credit })]);
-      } catch (error) {
-        throw new Error(`[${plan.beatId}] ${t.toFixed(3)}s：${error.message}`);
-      }
+    page,
+    scene,
+    stage,
+    async seek(t, overridePlan = plan) {
+      const activePlan = overridePlan || plan;
+      const sceneTime = globalTime ? (activePlan.start ?? 0) + t : t;
+      await seekWithBeat(activePlan, t, sceneTime);
+    },
+    async seekGlobal(globalT, overridePlan = null) {
+      const activePlan = overridePlan || findBeatForGlobal(globalT);
+      const localT = Math.max(0, globalT - (activePlan.start ?? 0));
+      const sceneTime = globalTime ? globalT : localT;
+      await seekWithBeat(activePlan, localT, sceneTime);
+      return { beat: activePlan, globalT, localT };
     },
     shotId: () => stage.evaluate(activeShot),
     caption: () => view.locator('footer span').textContent(),
