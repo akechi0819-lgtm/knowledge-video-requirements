@@ -51,6 +51,8 @@ export async function createMembershipService(config) {
   const pricing = readPricingConfig();
   const prefix = config.pathPrefix || '';
   if (prefix && !/^\/(?:[a-zA-Z0-9_-]+)(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix)) throw new Error('Invalid membership path prefix');
+  const inviteRequired = config.inviteRequired === true;
+  const openSignupGifts = Number.isInteger(config.openSignupGifts) && config.openSignupGifts >= 0 ? config.openSignupGifts : 0;
   const paymentConfig = readEpayConfig(process.env,{baseUrl:config.baseURL,pathPrefix:prefix});
   // An HTTP listener behind a reverse proxy can also have a loopback peer.
   const allowUnlimited = config.localTestUnlimited === true
@@ -169,12 +171,21 @@ export async function createMembershipService(config) {
       if(path.startsWith('/api/auth/')) {
         if(path !== '/api/auth/sign-up/email' || req.method !== 'POST') return authHandler(req,res);
         if(req.headers.origin !== new URL(config.baseURL).origin) return json(res,403,{error:'invalid_origin',message:'请求来源无效。'});
-        const code=req.headers['x-invite-code'];
-        if(typeof code !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(code)) return json(res,403,{error:'invite_invalid',message:'请输入有效的邀请码。'});
+        const rawCode=req.headers['x-invite-code'];
+        const code=typeof rawCode === 'string' ? rawCode.trim() : '';
+        if(!code && inviteRequired) return json(res,403,{error:'invite_invalid',message:'请输入有效的邀请码。'});
+        if(code && !/^[A-Za-z0-9_-]{32}$/.test(code)) return json(res,403,{error:'invite_invalid',message:'请输入有效的邀请码。'});
         const body=await read(req);
         const email=typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
         if (!email) return json(res,400,{error:'invalid_email',message:'请输入邮箱。'});
         if (db.prepare('SELECT id FROM user WHERE lower(email)=?').get(email)) return json(res,422,{error:'account_exists',message:'该邮箱已注册，请登录。'});
+        if (!code) {
+          const response=await auth.api.signUpEmail({body:{...body,email},headers:fromNodeHeaders(req.headers),asResponse:true});
+          const created=db.prepare('SELECT id FROM user WHERE lower(email)=?').get(email);
+          if (created?.id) db.prepare('INSERT OR IGNORE INTO member(user_id,gifts) VALUES (?,?)').run(created.id,openSignupGifts);
+          await setResponse(res,response);
+          return;
+        }
         const hash=createHash('sha256').update(code).digest('hex'), reservation=randomUUID();
         try {
           if(!db.prepare('UPDATE invite_code SET reservation=?,reserved_email=? WHERE hash=? AND reservation IS NULL AND used_at IS NULL').run(reservation,email,hash).changes) return json(res,403,{error:'invite_invalid',message:'邀请码无效或已使用。'});
@@ -319,7 +330,7 @@ export async function createMembershipService(config) {
 if(import.meta.main) {
   const port=Number(process.env.PORT || 8787);
   const host=process.env.MEMBER_HOST || '127.0.0.1';
-  const config={localTestUnlimited:process.env.MEMBER_LOCAL_TEST_UNLIMITED==='true' && ['localhost','127.0.0.1','::1'].includes(host),database:process.env.MEMBER_DATABASE || './membership.sqlite',baseURL:process.env.BETTER_AUTH_URL || `http://localhost:${port}`,pathPrefix:process.env.MEMBER_PATH_PREFIX || '',secret:process.env.BETTER_AUTH_SECRET,chat:{baseURL:process.env.MEMBER_CHAT_BASE_URL,key:process.env.MEMBER_CHAT_API_KEY,model:process.env.MEMBER_CHAT_MODEL},tts:{baseURL:process.env.MEMBER_TTS_BASE_URL,key:process.env.MEMBER_TTS_API_KEY,model:process.env.MEMBER_TTS_MODEL,voice:process.env.MEMBER_TTS_VOICE,protocol:process.env.MEMBER_TTS_PROTOCOL || 'speech'}};
+  const config={inviteRequired:process.env.MEMBER_INVITE_REQUIRED==='true',openSignupGifts:/^\d+$/.test(process.env.MEMBER_OPEN_SIGNUP_GIFTS || '') ? Number(process.env.MEMBER_OPEN_SIGNUP_GIFTS) : 0,localTestUnlimited:process.env.MEMBER_LOCAL_TEST_UNLIMITED==='true' && ['localhost','127.0.0.1','::1'].includes(host),database:process.env.MEMBER_DATABASE || './membership.sqlite',baseURL:process.env.BETTER_AUTH_URL || `http://localhost:${port}`,pathPrefix:process.env.MEMBER_PATH_PREFIX || '',secret:process.env.BETTER_AUTH_SECRET,chat:{baseURL:process.env.MEMBER_CHAT_BASE_URL,key:process.env.MEMBER_CHAT_API_KEY,model:process.env.MEMBER_CHAT_MODEL},tts:{baseURL:process.env.MEMBER_TTS_BASE_URL,key:process.env.MEMBER_TTS_API_KEY,model:process.env.MEMBER_TTS_MODEL,voice:process.env.MEMBER_TTS_VOICE,protocol:process.env.MEMBER_TTS_PROTOCOL || 'speech'}};
   if(!['speech','mimo'].includes(config.tts.protocol)) throw new Error('MEMBER_TTS_PROTOCOL must be speech or mimo');
   if(!config.secret || config.secret.length<32) throw new Error('BETTER_AUTH_SECRET must contain at least 32 characters');
   const {server}=await createMembershipService(config);

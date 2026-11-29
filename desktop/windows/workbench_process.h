@@ -35,7 +35,7 @@ public:
     void Stop(DWORD graceMs = 4000);
 
 private:
-    HANDLE job_ = nullptr, process_ = nullptr, input_ = nullptr, output_ = nullptr;
+    HANDLE job_ = nullptr, process_ = nullptr, input_ = nullptr, output_ = nullptr, errOutput_ = nullptr;
     std::string pending_;
 };
 

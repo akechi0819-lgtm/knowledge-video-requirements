@@ -116,6 +116,7 @@ async function start() {
       import('./packages/bohack-blueprint/lib/membership.js'),
     ])
     await Promise.all([createSettings(workspace).load(), createMembership(null, workspace).prepareCredentials()])
+    diagnostics?.log('supervisor', 'Startup credentials prepared')
   }
 
   const manifest = path.join(base, 'node_modules/@deepseek-ai/dsh/package.json')
@@ -123,11 +124,12 @@ async function start() {
   if (installed.version !== lockedVersion || installed.bin?.dsh !== 'lib/bin.js') throw new Error('Expected DSH ' + lockedVersion + ' with lib/bin.js')
   const bin = path.join(path.dirname(manifest), installed.bin.dsh)
   const readyId = randomUUID()
+  const noProxy = [...new Set([...String(process.env.NO_PROXY || process.env.no_proxy || '').split(',').map(s => s.trim()).filter(Boolean), '127.0.0.1', 'localhost', '::1'])].join(',')
   const env = {
     ...childEnvironment(process.env, [process.execPath, process.env.VIDEO_PYTHON, process.env.VIDEO_FFMPEG, process.env.VIDEO_FFPROBE]),
     DSH_HOME: dshHome, VIDEO_KIT_DIR: process.env.VIDEO_KIT_DIR || path.join(dirs.app, 'video-kit'),
     JIANGJIE_WORKBENCH_WORKSPACE: workspace, JIANGJIE_CACHE_DIR: cache, JIANGJIE_READY_ID: readyId,
-    TEMP: tmp, TMP: tmp, TMPDIR: tmp, XDG_CACHE_HOME: cache,
+    TEMP: tmp, TMP: tmp, TMPDIR: tmp, XDG_CACHE_HOME: cache, NO_PROXY: noProxy,
   }
   if (process.env.DSH_INTERNAL_TOKEN) env.DSH_INTERNAL_TOKEN = process.env.DSH_INTERNAL_TOKEN
   if (!cliMode) {
@@ -187,11 +189,12 @@ async function start() {
   let watchdog
   try {
     if (web) {
+      diagnostics?.log('supervisor', 'Spawned DSH workbench process')
       watchdog = setTimeout(() => {
         if (diagnostics) diagnostics.log('supervisor', 'Timed out waiting for workbench health')
         else console.error('Timed out waiting for workbench health')
         stop()
-      }, 60000)
+      }, 110000)
       let probing = false
       const output = createInterface({ input: child.stdout, crlfDelay: Infinity })
       output.on('line', async line => {
@@ -202,6 +205,7 @@ async function start() {
         }
         if (probing) return
         probing = true
+        diagnostics?.log('supervisor', 'DSH listener announced, probing health')
         try {
           const url = new URL(line.slice('dsh web: '.length))
           if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port) throw new Error('Invalid DSH listener URL')
@@ -212,6 +216,7 @@ async function start() {
             if (response?.status === 200 && response.headers.get('x-jiangjie-ready-id') === readyId) {
               await response.body?.cancel()
               clearTimeout(watchdog)
+              diagnostics?.log('supervisor', 'Workbench health verified')
               console.log(JSON.stringify({ event: 'ready', port: Number(url.port), healthUrl }))
               return
             }

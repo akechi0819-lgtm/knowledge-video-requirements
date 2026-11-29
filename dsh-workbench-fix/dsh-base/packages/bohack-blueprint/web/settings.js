@@ -109,12 +109,17 @@
     button.onclick = () => showPanel(name); tabs.append(button)
   }
   if (window.chrome?.webview?.postMessage) {
+    const updateCheckButton = document.createElement('button')
+    updateCheckButton.type = 'button'
+    updateCheckButton.className = 'ghost'
+    updateCheckButton.textContent = '检查更新'
+    updateCheckButton.onclick = () => window.chrome.webview.postMessage('check-update')
     const exportButton = document.createElement('button')
     exportButton.type = 'button'
     exportButton.className = 'ghost'
     exportButton.textContent = '导出诊断包'
     exportButton.onclick = () => window.chrome.webview.postMessage('export-diagnostics')
-    dialog.querySelector('.ws-head h2').after(exportButton)
+    dialog.querySelector('.ws-head h2').after(updateCheckButton, exportButton)
 
     // Gentle in-app update banner (never forces restart during active video rendering)
     let updateBanner = null
@@ -416,7 +421,7 @@ document.querySelector('#styleImport').addEventListener('click',async()=>{
   const dialog = document.createElement('dialog')
   dialog.className = 'ws-dialog'
   dialog.setAttribute('aria-labelledby', 'account-title')
-  dialog.innerHTML = `<div class="ws-inner"><div class="ws-head"><h2 id="account-title">账号与使用模式</h2><button class="ws-close" type="button" aria-label="关闭账号"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div><section class="ws-section"><p class="account-info"></p><form class="account-form"><label class="ws-field">邮箱<input name="email" type="email" autocomplete="email" required></label><label class="ws-field">密码<input name="password" type="password" autocomplete="current-password" required></label><label class="ws-field">邀请码（注册时填写）<input name="inviteCode" autocomplete="off"></label><div class="ws-actions"><button type="submit" name="action" value="register" class="ghost">注册</button><button type="submit" name="action" value="login" class="primary">登录</button></div></form><button class="account-logout ghost" type="button">退出登录</button></section><section class="ws-section"><h3>使用模式</h3><label class="ws-field">当前模式<select class="account-mode"><option value="member">会员模式（无需配置模型密钥）</option><option value="byok">高级模式（使用自己的密钥）</option></select></label><p class="ws-help">高级模式的密钥在工作台设置中配置。</p></section><p class="ws-status" role="status" aria-live="polite"></p></div>`
+  dialog.innerHTML = `<div class="ws-inner"><div class="ws-head"><h2 id="account-title">账号与使用模式</h2><button class="ws-close" type="button" aria-label="关闭账号"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div><section class="ws-section"><p class="account-info"></p><form class="account-form"><label class="ws-field">邮箱<input name="email" type="email" autocomplete="email" required></label><label class="ws-field">密码<input name="password" type="password" autocomplete="current-password" minlength="8" placeholder="至少 8 位密码" required></label><label class="ws-field">邀请码（选填，填码注册可获赠体验额度）<input name="inviteCode" autocomplete="off" placeholder="留空也可直接注册"></label><div class="ws-actions"><button type="submit" name="action" value="login" class="primary" style="order:2">登录</button><button type="submit" name="action" value="register" class="ghost" style="order:1">注册</button></div></form><button class="account-logout ghost" type="button">退出登录</button></section><section class="ws-section"><h3>使用模式</h3><label class="ws-field">当前模式<select class="account-mode"><option value="member">会员模式（无需配置模型密钥）</option><option value="byok">高级模式（使用自己的密钥）</option></select></label><p class="ws-help">高级模式的密钥在工作台设置中配置。</p></section><p class="ws-status" role="status" aria-live="polite"></p></div>`
   const card = document.createElement('section')
   card.className = 'ws-section'
   card.innerHTML = '<h3>6 元周卡</h3><p class="ws-help">有效期 7 天，手动购买，不自动续费。</p><button class="ghost account-purchase" type="button" disabled>购买 6 元周卡（7 天）</button><p class="account-purchase-help ws-help"></p><div class="account-payment" hidden><canvas class="account-qr" aria-label="支付宝支付二维码"></canvas><p><a class="account-pay-link" target="_blank" rel="noopener noreferrer">在浏览器打开支付宝支付</a></p><p class="account-payment-status" role="status"></p></div>'
@@ -485,7 +490,8 @@ document.querySelector('#styleImport').addEventListener('click',async()=>{
   dialog.querySelector('.ws-close').onclick = () => dialog.close()
   form.onsubmit = async event => {
     event.preventDefault()
-    await update({action:event.submitter.value, email:form.elements.email.value.trim(), password:form.elements.password.value, inviteCode:form.elements.inviteCode.value.trim()})
+    const action = event.submitter?.value || 'login'
+    await update({action, email:form.elements.email.value.trim(), password:form.elements.password.value, inviteCode:form.elements.inviteCode.value.trim()})
     form.elements.password.value = ''
     form.elements.inviteCode.value = ''
   }

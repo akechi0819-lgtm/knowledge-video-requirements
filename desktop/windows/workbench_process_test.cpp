@@ -60,6 +60,9 @@ int FakeNode(int argc, wchar_t** argv) {
     auto leaf = Spawn(Executable(), L"--leaf");
     { std::ofstream(fs::current_path() / L"pids") << GetCurrentProcessId() << ' ' << GetProcessId(leaf) << '\n'; }
     CloseHandle(leaf);
+    // Write partial stderr noise without a newline to ensure stderr is isolated from stdout readiness parsing.
+    std::cerr << "Warning: transient stderr noise without newline";
+    std::cerr.flush();
     std::cout << ready << std::endl;
     char value = 0;
     DWORD count = 0;

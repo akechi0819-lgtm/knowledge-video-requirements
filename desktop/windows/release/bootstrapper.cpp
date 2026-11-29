@@ -460,6 +460,7 @@ private:
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Options opts;
     ParseCommandLine(opts);
     BootstrapperApp app(std::move(opts));
