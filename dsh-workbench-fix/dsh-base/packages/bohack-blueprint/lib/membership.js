@@ -121,12 +121,21 @@ export function createMembership(ctx, root, options = {}) {
         throw atTransportStage('会员开片请求', error)
       }
     } else response = await send()
-    const data = await response.json()
+    const rawText = await response.text()
+    let data = {}
+    if (rawText) {
+      try { data = JSON.parse(rawText) }
+      catch { if (response.ok) throw new Error('会员服务返回了无法解析的数据。') }
+    }
     if (!response.ok) {
       const code = data.code || data.error
       const message = code === 'quota_exhausted' ? '制作额度已用完，请购买 6 元周卡。'
         : code === 'active_production' ? '这个账号已有一条片在制作中，请先回到原项目完成。'
-        : response.status === 401 ? '请先登录讲界账号。' : data.message || '会员服务请求失败。'
+        : code === 'INVALID_EMAIL_OR_PASSWORD' || (response.status === 401 && route === '/api/auth/sign-in/email') ? '邮箱或密码错误，如尚未注册请先点击注册。'
+        : code === 'PASSWORD_TOO_SHORT' ? '密码长度至少需要 8 位。'
+        : code === 'USER_ALREADY_EXISTS' || code === 'account_exists' ? '该邮箱已注册，请直接登录。'
+        : code === 'INVALID_EMAIL' || code === 'invalid_email' ? '请输入有效的邮箱地址。'
+        : response.status === 401 ? '请先登录讲界账号。' : data.message || `会员服务请求失败（HTTP ${response.status}）。`
       throw Object.assign(new Error(message), { code, status: response.status })
     }
     return { data, token: response.headers.get('set-auth-token') }

@@ -102,6 +102,73 @@ std::vector<wchar_t> ChildEnvironment(const DesktopPaths& paths, const std::wstr
     values[L"JIANGJIE_MEMBER_AGENT_API"] = JIANGJIE_MEMBER_AGENT_API;
     for (auto name : {L"PYTHONUTF8", L"PYTHONNOUSERSITE", L"PYTHONDONTWRITEBYTECODE", L"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"}) values[name] = L"1";
     values[L"PYTHONIOENCODING"] = L"utf-8";
+    // Ensure local workbench loopback never routes through a proxy while allowing
+    // Node.js fetch to honor active Windows system or environment HTTP(S) proxies.
+    const auto hasEnvKey = [&](const wchar_t* key) {
+        const auto it = values.find(key);
+        return it != values.end() && !it->second.empty();
+    };
+    if (!hasEnvKey(L"HTTPS_PROXY") && !hasEnvKey(L"HTTP_PROXY")) {
+        constexpr auto inetKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+        DWORD proxyEnable = 0, proxyEnableBytes = sizeof(proxyEnable);
+        if (RegGetValueW(HKEY_CURRENT_USER, inetKey, L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &proxyEnable, &proxyEnableBytes) == ERROR_SUCCESS && proxyEnable == 1) {
+            DWORD bytes = 0;
+            if (RegGetValueW(HKEY_CURRENT_USER, inetKey, L"ProxyServer", RRF_RT_REG_SZ, nullptr, nullptr, &bytes) == ERROR_SUCCESS && bytes > sizeof(wchar_t)) {
+                std::wstring raw(bytes / sizeof(wchar_t), L'\0');
+                if (RegGetValueW(HKEY_CURRENT_USER, inetKey, L"ProxyServer", RRF_RT_REG_SZ, nullptr, raw.data(), &bytes) == ERROR_SUCCESS) {
+                    while (!raw.empty() && raw.back() == L'\0') raw.pop_back();
+                    auto normalizeProxy = [](std::wstring_view value) -> std::wstring {
+                        while (!value.empty() && (value.front() == L' ' || value.front() == L'\t')) value.remove_prefix(1);
+                        while (!value.empty() && (value.back() == L' ' || value.back() == L'\t')) value.remove_suffix(1);
+                        if (value.empty()) return {};
+                        if (value.find(L"://") != std::wstring_view::npos) return std::wstring(value);
+                        return L"http://" + std::wstring(value);
+                    };
+                    if (raw.find(L'=') == std::wstring::npos) {
+                        const auto url = normalizeProxy(raw);
+                        if (!url.empty()) {
+                            values[L"HTTPS_PROXY"] = url;
+                            values[L"HTTP_PROXY"] = url;
+                        }
+                    } else {
+                        size_t pos = 0;
+                        while (pos < raw.size()) {
+                            const auto semi = raw.find(L';', pos);
+                            const auto part = std::wstring_view(raw).substr(pos, semi == std::wstring::npos ? std::wstring::npos : semi - pos);
+                            const auto eq = part.find(L'=');
+                            if (eq != std::wstring_view::npos) {
+                                const auto scheme = part.substr(0, eq);
+                                const auto url = normalizeProxy(part.substr(eq + 1));
+                                if (!url.empty()) {
+                                    if (CompareStringOrdinal(scheme.data(), static_cast<int>(scheme.size()), L"https", 5, TRUE) == CSTR_EQUAL) {
+                                        values[L"HTTPS_PROXY"] = url;
+                                    } else if (CompareStringOrdinal(scheme.data(), static_cast<int>(scheme.size()), L"http", 4, TRUE) == CSTR_EQUAL) {
+                                        values[L"HTTP_PROXY"] = url;
+                                    }
+                                }
+                            }
+                            if (semi == std::wstring::npos) break;
+                            pos = semi + 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (hasEnvKey(L"HTTPS_PROXY") || hasEnvKey(L"HTTP_PROXY")) {
+        values[L"NODE_USE_ENV_PROXY"] = L"1";
+    }
+    {
+        auto existing = values.find(L"NO_PROXY");
+        std::wstring noProxy = (existing != values.end()) ? existing->second : L"";
+        for (const wchar_t* host : {L"127.0.0.1", L"localhost", L"::1"}) {
+            if (noProxy.find(host) == std::wstring::npos) {
+                if (!noProxy.empty()) noProxy += L",";
+                noProxy += host;
+            }
+        }
+        values[L"NO_PROXY"] = noProxy;
+    }
     values.erase(L"DSH_INTERNAL_TOKEN");
     if (!token.empty()) values[L"DSH_INTERNAL_TOKEN"] = token;
     std::vector<wchar_t> result;
@@ -293,8 +360,9 @@ void WorkbenchProcess::Start(const DesktopPaths& paths, const std::wstring& toke
     auto job = KillOnCloseJob();
     auto [readInput, writeInput] = Pipe(true);
     auto [readOutput, writeOutput] = Pipe(false);
+    auto [readErr, writeErr] = Pipe(false);
     HANDLE jobs[]{job.get()};
-    HANDLE inherited[]{readInput.get(), writeOutput.get()};
+    HANDLE inherited[]{readInput.get(), writeOutput.get(), writeErr.get()};
     Attributes attributes(2);
     attributes.Set(PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs);
     attributes.Set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited);
@@ -304,7 +372,7 @@ void WorkbenchProcess::Start(const DesktopPaths& paths, const std::wstring& toke
     startup.StartupInfo.wShowWindow = SW_HIDE;
     startup.StartupInfo.hStdInput = readInput.get();
     startup.StartupInfo.hStdOutput = writeOutput.get();
-    startup.StartupInfo.hStdError = writeOutput.get();
+    startup.StartupInfo.hStdError = writeErr.get();
     startup.lpAttributeList = attributes.get();
     const auto script = paths.app / L"dsh-workbench-fix/dsh-base/start-dsh.mjs";
     auto cmd = CommandLine(paths.node, {script.native(), L"--port", L"0"});
@@ -318,10 +386,21 @@ void WorkbenchProcess::Start(const DesktopPaths& paths, const std::wstring& toke
     job_ = job.release();
     input_ = writeInput.release();
     output_ = readOutput.release();
+    errOutput_ = readErr.release();
     pending_.clear();
 }
 
 unsigned WorkbenchProcess::PollReady() {
+    // Drain stderr independently so child warnings never block on a full pipe
+    // and never interleave with stdout's JSON readiness line.
+    if (errOutput_) {
+        for (int chunks = 0; chunks < 16; ++chunks) {
+            char discard[4096];
+            DWORD available = 0, count = 0;
+            if (!PeekNamedPipe(errOutput_, nullptr, 0, nullptr, &available, nullptr) || available == 0) break;
+            if (!ReadFile(errOutput_, discard, std::min<DWORD>(available, sizeof(discard)), &count, nullptr) || count == 0) break;
+        }
+    }
     if (!output_) return 0;
     unsigned port = 0;
     for (int chunks = 0; chunks < 16; ++chunks) {
@@ -357,6 +436,7 @@ void WorkbenchProcess::Stop(DWORD graceMs) {
     Close(job_);
     Close(process_);
     Close(output_);
+    Close(errOutput_);
 }
 
 WorkbenchProcess::~WorkbenchProcess() { Stop(); }

@@ -350,8 +350,13 @@ test('invitation registration is single use, releases on failure and honors the 
   };
   const credentials = email => ({ name: 'Test', email, password: 'some-password-123' });
   try {
-    assert.equal((await request('/api/auth/sign-up/email', credentials('missing@example.com'))).status, 403);
-    assert.equal((await request('/api/auth/sign-up/email/', credentials('missing@example.com'))).status, 403);
+    // Open signup without invite code succeeds with 0 gifts by default; malformed invite codes are still rejected.
+    const openSignup = await request('/api/auth/sign-up/email', credentials('open@example.com'));
+    assert.equal(openSignup.status, 200);
+    assert.ok(openSignup.token);
+    assert.equal((await request('/api/member', null, null, openSignup.token)).data.giftRemaining, 0);
+    assert.equal((await request('/api/auth/sign-in/email', credentials('open@example.com'))).status, 200);
+    assert.equal((await request('/api/auth/sign-up/email', credentials('badcode@example.com'), 'not-a-valid-code')).status, 403);
     assert.equal((await fetch(origin + '/api/auth/sign-up/email', { method: 'POST' })).status, 404);
     const code = issue();
     assert.equal((await request('/api/auth/sign-up/email', { ...credentials('invalid@example.com'), password: 'x' }, code)).status, 400);
@@ -383,10 +388,27 @@ test('invitation registration is single use, releases on failure and honors the 
     const reserve = svc.db.prepare('UPDATE invite_code SET reservation=?,reserved_email=? WHERE hash=?');
     reserve.run('crash-after-account', created.data.user.email, digest(recoveryUsed));
     reserve.run('crash-before-account', 'absent@example.com', digest(recoveryFree));
-    const restarted = await createMembershipService({ database, baseURL: origin, pathPrefix: prefix, localTestUnlimited: true, secret: 'local-test-only-32-character-secret' });
+    const restarted = await createMembershipService({ database, baseURL: origin, pathPrefix: prefix, inviteRequired: true, localTestUnlimited: true, secret: 'local-test-only-32-character-secret' });
     try {
       assert.ok(restarted.db.prepare('SELECT used_at FROM invite_code WHERE hash=?').get(digest(recoveryUsed)).used_at);
       assert.deepEqual({ ...restarted.db.prepare('SELECT used_at,reservation FROM invite_code WHERE hash=?').get(digest(recoveryFree)) }, { used_at: null, reservation: null });
+      const strictPortServer = createServer();
+      strictPortServer.listen(0, '127.0.0.1');
+      await once(strictPortServer, 'listening');
+      const strictPort = strictPortServer.address().port;
+      await new Promise(resolve => strictPortServer.close(resolve));
+      restarted.server.listen(strictPort, '127.0.0.1');
+      await once(restarted.server, 'listening');
+      try {
+        const strictRes = await fetch(`http://127.0.0.1:${strictPort}${prefix}/api/auth/sign-up/email`, {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json' },
+          body: JSON.stringify(credentials('strict-missing@example.com')),
+        });
+        assert.equal(strictRes.status, 403);
+      } finally {
+        await new Promise(resolve => restarted.server.close(resolve));
+      }
     } finally { restarted.db.close(); }
 
   } finally {

@@ -42,26 +42,26 @@ target_include_directories(release_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/re
 target_link_libraries(release_engine PUBLIC winhttp bcrypt wintrust advapi32 shell32 ole32)
 
 # Core WebView2 Desktop Shell (launched by stable Launcher Jiangjie.exe)
-add_executable(JiangjieApp WIN32 main.cpp)
+add_executable(JiangjieApp WIN32 main.cpp dpi_aware.manifest)
 target_include_directories(JiangjieApp SYSTEM PRIVATE "${WEBVIEW2_SDK}/build/native/include")
 target_include_directories(JiangjieApp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(JiangjieApp PRIVATE workbench_process release_engine uuid "${WEBVIEW2_SDK}/build/native/x64/WebView2LoaderStatic.lib")
+target_link_libraries(JiangjieApp PRIVATE workbench_process release_engine dwmapi uuid "${WEBVIEW2_SDK}/build/native/x64/WebView2LoaderStatic.lib")
 target_link_options(JiangjieApp PRIVATE /MANIFESTUAC:level='asInvoker')
 
 # Stable Entrypoint Launcher (version activation + automatic rollback + flat dev fallback)
-add_executable(Jiangjie WIN32 launcher.cpp)
+add_executable(Jiangjie WIN32 launcher.cpp dpi_aware.manifest)
 target_include_directories(Jiangjie PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(Jiangjie PRIVATE release_engine shell32)
 target_link_options(Jiangjie PRIVATE /MANIFESTUAC:level='asInvoker')
 
 # Background Incremental Updater Helper
-add_executable(JiangjieUpdater WIN32 release/updater.cpp)
+add_executable(JiangjieUpdater WIN32 release/updater.cpp dpi_aware.manifest)
 target_include_directories(JiangjieUpdater PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(JiangjieUpdater PRIVATE release_engine shell32)
 target_link_options(JiangjieUpdater PRIVATE /MANIFESTUAC:level='asInvoker')
 
 # Lightweight Online Web Bootstrapper (< 1 MiB, asInvoker, Range resume + SHA-256 + Retry UI)
-add_executable(Jiangjie-Setup-Online-x64 WIN32 release/bootstrapper.cpp)
+add_executable(Jiangjie-Setup-Online-x64 WIN32 release/bootstrapper.cpp dpi_aware.manifest)
 target_include_directories(Jiangjie-Setup-Online-x64 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(Jiangjie-Setup-Online-x64 PRIVATE release_engine comctl32 shell32 gdi32 user32)
 target_link_options(Jiangjie-Setup-Online-x64 PRIVATE /MANIFESTUAC:level='asInvoker')
