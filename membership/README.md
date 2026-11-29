@@ -7,7 +7,7 @@ Node.js 24.15 或更新版本。`npm ci` 后设置以下环境变量并运行 `n
 - `MEMBER_CHAT_BASE_URL`、`MEMBER_CHAT_API_KEY`、`MEMBER_CHAT_MODEL`：OpenAI 兼容文本供应商的 API 根地址（例如以 `/v1` 结尾）、密钥和固定模型。
 - `MEMBER_TTS_BASE_URL`、`MEMBER_TTS_API_KEY`、`MEMBER_TTS_MODEL`、`MEMBER_TTS_VOICE`：标准 `/audio/speech` 供应商的 API 根地址、密钥、固定模型和音色。`MEMBER_TTS_PROTOCOL` 可选 `speech`（默认）或 `mimo`；后者由服务端转换为 MiMo 聊天配音并返回 MP3。
 
-注册使用受邀入口 `/api/auth/sign-up/email`，请求头 `X-Invite-Code` 携带一次性邀请码。登录使用 Better Auth 的 `/api/auth/sign-in/email`；客户端 POST 应带服务地址对应的 `Origin`。从 `set-auth-token` 取得令牌并在后续请求带 `Authorization: Bearer ...`。公网服务使用 HTTPS、持久 SQLite 数据库和服务端私有凭据。
+注册使用 `/api/auth/sign-up/email`。有一次性邀请码时，在请求头 `X-Invite-Code` 传入邀请码。登录使用 Better Auth 的 `/api/auth/sign-in/email`；客户端 POST 应带服务地址对应的 `Origin`。从 `set-auth-token` 取得令牌并在后续请求带 `Authorization: Bearer ...`。公网服务使用 HTTPS、持久 SQLite 数据库和服务端私有凭据。
 
 `GET /api/member` 返回赠片、`weekly_6` 周卡状态、剩余额度百分比、到期时间、复购资格及活动制作 ID。状态包括 `none`、`active`、`exhausted`、`expired`、`stopped`。底价、账本金额和内部无限制片开关只在本机运营侧可见。
 
@@ -77,3 +77,10 @@ node invite.mjs /path/to/membership.sqlite 3
 umask 077
 /opt/jiangjie-preview/node /opt/jiangjie-membership-beta/invite.mjs /var/lib/jiangjie-membership-beta/membership.sqlite 1 > 邀请码.txt
 ```
+
+
+### 发布会员后端
+
+运行时代码的 PR 合入 `main` 后会触发 `Deploy Membership Backend`，也可以在 Actions 页选择 `main` 手动重试。测试使用临时 SQLite 和模拟支付网关。通过测试后，`membership-production` 环境的专用账号将会员运行时代码交给服务器固定的部署程序，由它校验 SHA-256、检查 Node 语法、重启 `jiangjie-membership-beta` 并做公网验收。验收失败会恢复旧代码。相同内容只做验收。
+
+依赖清单与锁文件必须与生产匹配。依赖有变化时，先单独安排依赖更新，再运行会员发布。服务器部署程序从 `scripts/membership/jiangjie-deploy-membership.py` 安装到 `/usr/local/sbin/jiangjie-deploy-membership`，由管理员管理。数据库和生产环境配置由 systemd 在服务器上读取。

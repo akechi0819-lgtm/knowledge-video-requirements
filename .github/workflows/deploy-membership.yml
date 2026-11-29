@@ -1,0 +1,94 @@
+name: Deploy Membership Backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'membership/server.mjs'
+      - 'membership/billing.mjs'
+      - 'membership/monthly.mjs'
+      - 'membership/epay.mjs'
+      - 'membership/payment-orders.mjs'
+      - 'membership/payment-http.mjs'
+      - 'membership/package.json'
+      - 'membership/package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jiangjie-membership-production
+  queue: max
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the server deploy helper
+        run: python3 -m unittest discover -s scripts/membership
+      - name: Verify membership and payment with disposable databases
+        working-directory: membership
+        run: |
+          npm ci
+          npm test
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: membership-production
+      url: https://jiangjie.gingers.cloud/desktop-membership/
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Package the tested membership runtime
+        run: |
+          python3 - "$RUNNER_TEMP/membership.zip" <<'PY'
+          import sys
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          files = (
+              'server.mjs', 'billing.mjs', 'monthly.mjs', 'epay.mjs',
+              'payment-orders.mjs', 'payment-http.mjs', 'package.json', 'package-lock.json',
+          )
+          with ZipFile(sys.argv[1], 'w', compression=ZIP_DEFLATED) as bundle:
+              for name in files:
+                  bundle.write(Path('membership') / name, arcname=name)
+          PY
+      - name: Deploy membership and verify the public endpoints
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOST:?membership-production requires DEPLOY_HOST}"
+          : "${DEPLOY_USER:?membership-production requires DEPLOY_USER}"
+          : "${DEPLOY_SSH_KEY:?membership-production requires DEPLOY_SSH_KEY}"
+          : "${DEPLOY_KNOWN_HOSTS:?membership-production requires DEPLOY_SSH_KNOWN_HOSTS}"
+          umask 077
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -r "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/id"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          bundle="$RUNNER_TEMP/membership.zip"
+          {
+            sha256sum "$bundle" | cut -d ' ' -f 1
+            cat "$bundle"
+          } | ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o ConnectTimeout=15 -i "$ssh_dir/id" \
+            "$DEPLOY_USER@$DEPLOY_HOST" deploy
