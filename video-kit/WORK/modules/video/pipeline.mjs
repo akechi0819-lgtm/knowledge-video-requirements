@@ -15,7 +15,8 @@ import STYLE, { WORK_DIR, MODULE_DIR } from './style.mjs';
 import { concatClips, probeDuration } from './ffmpeg.mjs';
 import { childEnvironment, emitDesktopDiagnostic, resolveTool, runtimePaths, writablePath } from './runtime.mjs';
 import { buildPlan } from './plan.mjs';
-import { renderSegment } from './render.mjs';
+import { launchRenderBrowser, renderSegment } from './render.mjs';
+import { buildTimelinePayload } from './managed-stage.mjs';
 
 const exec = promisify(execFile);
 async function run(program, args, options) {
@@ -119,12 +120,13 @@ async function synthesizeNarration(bpPath, audioDir, voice, force) {
 
 // A failed submit leaves the successfully encoded clips and their observed
 // shot samples in staging. Publish metadata only after the renderer returns.
-async function renderManagedClip(plan, audioFile, outDir, cacheDir) {
-  const key = createHash('sha256')
+async function renderManagedClip(plan, audioFile, outDir, cacheDir, renderOptions = {}) {
+  const hash = createHash('sha256')
     .update(JSON.stringify(plan))
     .update(fs.readFileSync(plan.scenePath))
-    .update(fs.readFileSync(audioFile))
-    .digest('hex');
+    .update(fs.readFileSync(audioFile));
+  if (renderOptions.timeline) hash.update(JSON.stringify(renderOptions.timeline));
+  const key = hash.digest('hex');
   const receipt = path.join(cacheDir, `${plan.id}.json`);
   if (fs.existsSync(receipt)) {
     const { key: savedKey, result } = JSON.parse(fs.readFileSync(receipt, 'utf8'));
@@ -134,7 +136,7 @@ async function renderManagedClip(plan, audioFile, outDir, cacheDir) {
     }
     fs.rmSync(receipt);
   }
-  const result = await renderSegment(plan, audioFile, outDir);
+  const result = await renderSegment(plan, audioFile, outDir, renderOptions);
   const pending = receipt + '.tmp';
   fs.writeFileSync(pending, JSON.stringify({ key, result }));
   fs.renameSync(pending, receipt);
@@ -178,6 +180,17 @@ async function main() {
     if (!Array.isArray(input.sections) || !input.sections.length) throw new Error('准备单没有段落');
     const ids = new Set();
     const blueprintIds = new Set();
+    const explicitFilm = typeof input.film === 'string' && input.film.trim()
+      ? input.film.trim()
+      : (typeof input.filmScene === 'string' && input.filmScene.trim() ? input.filmScene.trim() : null);
+    const isFilmMode = Boolean(explicitFilm) || input.sceneMode === 'film' || input.timeMode === 'global';
+    let filmScenePath = null;
+    if (isFilmMode) {
+      filmScenePath = path.resolve(path.dirname(bpPath), explicitFilm || 'film.html');
+      if (!fs.existsSync(filmScenePath) || !fs.statSync(filmScenePath).isFile()) {
+        throw new Error(`连续舞台 HTML 不存在: ${filmScenePath}`);
+      }
+    }
     const segments = input.sections.map((s, i) => {
       const label = `${s.id || `第 ${i + 1} 段`}${s.blueprintId ? ` / ${s.blueprintId}` : ''}`;
       if (typeof s.id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(s.id) || ids.has(s.id)) throw new Error(`[${label}] 段号无效或重复`);
@@ -185,12 +198,18 @@ async function main() {
       if (typeof s.blueprintId !== 'string' || !/^B[0-9]{2}[a-z]?$/.test(s.blueprintId) || blueprintIds.has(s.blueprintId)) throw new Error(`[${label}] 蓝图 B 段号无效或重复`);
       blueprintIds.add(s.blueprintId);
       if (typeof s.narration !== 'string' || !s.narration.trim()) throw new Error(`[${label}] 缺少已确认旁白，请回蓝图模块补充并确认`);
-      if (typeof s.scene !== 'string' || !s.scene.trim()) throw new Error(`[${label}] 缺少场景 HTML`);
-      const scenePath = path.resolve(path.dirname(bpPath), s.scene);
-      if (!fs.existsSync(scenePath) || !fs.statSync(scenePath).isFile()) throw new Error(`[${label}] 场景 HTML 不存在: ${scenePath}`);
-      return { id: s.id, blueprintId: s.blueprintId, title: s.title, narration: s.narration, scenePath };
+      let scenePath;
+      if (isFilmMode) {
+        scenePath = filmScenePath;
+      } else {
+        if (typeof s.scene !== 'string' || !s.scene.trim()) throw new Error(`[${label}] 缺少场景 HTML`);
+        scenePath = path.resolve(path.dirname(bpPath), s.scene);
+        if (!fs.existsSync(scenePath) || !fs.statSync(scenePath).isFile()) throw new Error(`[${label}] 场景 HTML 不存在: ${scenePath}`);
+      }
+      const timeMode = isFilmMode || s.timeMode === 'global' ? 'global' : 'local';
+      return { id: s.id, blueprintId: s.blueprintId, title: s.title, narration: s.narration, scenePath, timeMode };
     });
-    bp = { title: input.topic, case_id: input.topic, blueprint_id: input.version, version: input.version, targetDurationSeconds: input.targetDurationSeconds, segments };
+    bp = { title: input.topic, case_id: input.topic, blueprint_id: input.version, version: input.version, targetDurationSeconds: input.targetDurationSeconds, isFilmMode, segments };
     gate = { summary: { confirmation_status: input.status }, gatePassed: null, preview: false, prepared: true };
   } else {
     if (args.voice.startsWith('api:') || args.voice.startsWith('say:')) throw new Error('api: and say: voices require --prepared; the original scene requires word timings');
@@ -241,6 +260,7 @@ async function main() {
     return t.duration;
   }) : null;
   const frameCounts = args.prepared ? preparedFrames(preparedDurations, bp.targetDurationSeconds, STYLE.video.fps, STYLE.timing.leadIn, STYLE.timing.tailPad) : null;
+  let frameCursor = 0;
   const plans = bp.segments.map((seg, i) => {
     const t = byId.get(seg.id);
     if (!t) throw new Error(`[${seg.id}] missing TTS result`);
@@ -252,37 +272,61 @@ async function main() {
       if (plan.id !== seg.id || plan.beatId !== seg.blueprintId || plan.frames !== expectedFrames || plan.audioDuration !== t.duration) {
         throw new Error(`[${seg.id}] 配音时长或段号与宿主时间轴不一致`);
       }
-      return { ...plan, scenePath: seg.scenePath };
+      const isGlobal = seg.timeMode === 'global' || plan.role === 'prepared_film' || plan.timeMode === 'global';
+      return isGlobal
+        ? { ...plan, role: 'prepared_film', timeMode: 'global', scenePath: seg.scenePath }
+        : { ...plan, scenePath: seg.scenePath };
     }
     const audioStart = STYLE.timing.leadIn;
     const frames = frameCounts[i];
-    return { id: seg.id, role: 'prepared_html', scenePath: seg.scenePath, duration: frames / STYLE.video.fps,
-      frames, audioStart, audioDuration: t.duration, words: t.words || [],
-      subtitle: { text: seg.narration, start: audioStart, end: audioStart + t.duration } };
+    const start = frameCursor / STYLE.video.fps;
+    frameCursor += frames;
+    const end = frameCursor / STYLE.video.fps;
+    const isGlobal = seg.timeMode === 'global';
+    return {
+      id: seg.id,
+      ...(isGlobal ? { beatId: seg.blueprintId, start, end, timeMode: 'global' } : {}),
+      role: isGlobal ? 'prepared_film' : 'prepared_html',
+      scenePath: seg.scenePath,
+      duration: frames / STYLE.video.fps,
+      frames,
+      audioStart,
+      audioDuration: t.duration,
+      words: t.words || [],
+      subtitle: { text: seg.narration, start: audioStart, end: audioStart + t.duration },
+    };
 
   });
   fs.writeFileSync(path.join(outDir, 'plans.json'), JSON.stringify(plans, null, 2), 'utf8');
+  const timelinePayload = buildTimelinePayload(STYLE.video.fps, plans);
 
   // ---- per-segment render, fail-fast ----
   const rendered = [];
-  for (const plan of plans) {
-    const t0 = Date.now();
-    console.log(`[seg ] ${plan.id} ${plan.role} planned=${plan.duration}s frames=${plan.frames}`);
-    const audioFile = byId.get(plan.id).audio;
-    let r;
-    try {
-      r = cacheDir ? await renderManagedClip(plan, audioFile, outDir, cacheDir)
-        : await renderSegment(plan, audioFile, outDir);
-    } catch (e) {
-      throw new Error(`segment ${plan.id} failed: ${e.message}\nABORTED before concat; no final.mp4 produced.`);
+  let sharedBrowser = null;
+  const getBrowser = async () => (sharedBrowser ||= await launchRenderBrowser());
+  try {
+    for (const plan of plans) {
+      const t0 = Date.now();
+      console.log(`[seg ] ${plan.id} ${plan.role} planned=${plan.duration}s frames=${plan.frames}`);
+      const audioFile = byId.get(plan.id).audio;
+      const renderOptions = { timeline: timelinePayload, getBrowser };
+      let r;
+      try {
+        r = cacheDir ? await renderManagedClip(plan, audioFile, outDir, cacheDir, renderOptions)
+          : await renderSegment(plan, audioFile, outDir, renderOptions);
+      } catch (e) {
+        throw new Error(`segment ${plan.id} failed: ${e.message}\nABORTED before concat; no final.mp4 produced.`);
+      }
+      const drift = Math.abs(r.measuredDuration - plan.duration);
+      if (drift > 0.12) {
+        console.warn(`[WARN] segment ${plan.id} duration drift ${drift.toFixed(3)}s (measured ${r.measuredDuration} vs planned ${plan.duration})`);
+      }
+      rendered.push({ plan, ...r, totalMs: Date.now() - t0 });
+      console.log(r.reused ? `[reuse] ${plan.id} measured=${r.measuredDuration}s`
+        : `[ok  ] ${plan.id} measured=${r.measuredDuration}s capture=${r.captureMs}ms encode=${r.encodeMs}ms`);
     }
-    const drift = Math.abs(r.measuredDuration - plan.duration);
-    if (drift > 0.12) {
-      console.warn(`[WARN] segment ${plan.id} duration drift ${drift.toFixed(3)}s (measured ${r.measuredDuration} vs planned ${plan.duration})`);
-    }
-    rendered.push({ plan, ...r, totalMs: Date.now() - t0 });
-    console.log(r.reused ? `[reuse] ${plan.id} measured=${r.measuredDuration}s`
-      : `[ok  ] ${plan.id} measured=${r.measuredDuration}s capture=${r.captureMs}ms encode=${r.encodeMs}ms`);
+  } finally {
+    if (sharedBrowser) await sharedBrowser.close();
   }
 
   // ---- concat ----
