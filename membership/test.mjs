@@ -19,7 +19,7 @@ function fixturePass(db, userId) {
 
 test('the service entry point starts from a path containing spaces and Chinese characters', { timeout: 10000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), '讲界 内测-'));
-  for (const file of ['server.mjs', 'monthly.mjs', 'billing.mjs', 'epay.mjs', 'payment-orders.mjs', 'payment-http.mjs']) copyFileSync(join(import.meta.dirname, file), join(dir, file));
+  for (const file of ['server.mjs', 'monthly.mjs', 'billing.mjs', 'alipay.mjs', 'payment-orders.mjs', 'payment-http.mjs']) copyFileSync(join(import.meta.dirname, file), join(dir, file));
   symlinkSync(join(import.meta.dirname, 'node_modules'), join(dir, 'node_modules'), 'dir');
   const child = spawn(process.execPath, [join(dir, 'server.mjs')], {
     cwd: dir,
