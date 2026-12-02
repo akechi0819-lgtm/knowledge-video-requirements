@@ -7,7 +7,7 @@ import { constants } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { runVideoJob } from '../lib/video-job.js'
+import { requireOriginalImages, runVideoJob } from '../lib/video-job.js'
 import { defaultProcessGuidance } from '../lib/process-guidance.js'
 
 const root = path.resolve(import.meta.dirname, '../../../../..')
@@ -266,4 +266,11 @@ test('resume 保留已保存画面和配音缓存，并恢复返工校验', asyn
       assert.equal(await readFile(path.join(job, 'audio-cache/s1.mp3'), 'utf8'), 'cached audio')
     } finally { await rm(dir, { recursive: true, force: true }) }
   }
+})
+
+
+test('submission requires the assigned original image path instead of a replacement', () => {
+  const sections = [{ assets: [{ image:'assets/trapezoid.png', originalUpload:true }, { image:'assets/optional.png' }] }]
+  assert.throws(() => requireOriginalImages('<img src="../assets/generated.png">', sections), /缺少已关联的原图.*trapezoid.png/)
+  assert.doesNotThrow(() => requireOriginalImages('<img src="../assets/trapezoid.png">', sections))
 })

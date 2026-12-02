@@ -97,11 +97,12 @@ try {
   const first = post('chat')
   await page.locator('#entrySend').click()
   const reply = await resultFor(await first, 'requirement')
-  requireCheck(reply.reply?.includes('影子') && !reply.generation, 'requirement_dialogue')
-  await page.locator('#chatLog .note:not(.note-user) p').filter({ hasText: '影子' }).first().waitFor()
+  requireCheck(reply.reply && !reply.generation, 'requirement_dialogue')
+  await page.locator('#reqDoc').getByText(/影子/).first().waitFor()
+  await page.locator('#btnGenerate').waitFor()
 
   report.stage = 'blueprint'
-  await page.locator('#chatInput').fill('我确认以上需求，讲完了。请按这些整理需求并开始生成正式蓝图。')
+  await page.locator('#chatInput').fill('我已查看当前需求单，确认这份需求，请生成蓝图。')
   const confirmation = post('chat')
   await page.locator('#btnChat').click()
   const result = await resultFor(await confirmation, 'blueprint')

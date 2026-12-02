@@ -8,7 +8,7 @@ import { createEngine, selectedMediaSummary } from '../lib/engine.js'
 const dialogueTools = ['save_requirement', 'add_text_asset', 'mark_requirement_changed', 'request_blueprint', 'request_blueprint_revision', 'realize_asset', 'request_video_revision', 'request_confirm_and_produce']
 const dangerousTools = ['bash', 'read', 'write', 'apply_patch', 'subagent']
 
-function mockContext(globalNames, blueprintFailure, prompts = []) {
+function mockContext(globalNames, blueprintFailure, prompts = [], received = [], chatFailure) {
   const globals = new Set()
   const scoped = new Map()
   const masks = new Set()
@@ -43,6 +43,7 @@ function mockContext(globalNames, blueprintFailure, prompts = []) {
           return { agent: {
             async followup(message) {
               prompts.push(message.content[0].text)
+              received.push(message.content)
               if (scoped.has('write_blueprint')) {
                 const failure = blueprintFailure?.()
                 if (failure) {
@@ -58,7 +59,9 @@ function mockContext(globalNames, blueprintFailure, prompts = []) {
                 })
                 assert.equal(result.ok, true)
               } else {
-                listeners.get('agent/assistant-stream')({ frame: { type: 'chunk', chunk: { type: 'text-delta', text: '已记下。' } } })
+                const failure = chatFailure?.(message)
+                if (failure) listeners.get('agent/assistant-stream')({ frame: { type: 'chunk', chunk: { type: 'finish', reason: { kind: 'error', failure } } } })
+                else listeners.get('agent/assistant-stream')({ frame: { type: 'chunk', chunk: { type: 'text-delta', text: '已记下。' } } })
               }
             },
             async whenIdle() {},
@@ -145,5 +148,63 @@ test('生成要求为有声形态写逐段口语旁白，并优先遵从创作�
   assert.match(prompt, /旁白形态：有旁白/)
   assert.match(prompt, /明确要求无旁白时留空/)
   assert.match(prompt, /每段写一段可直接朗读、适合目标观众的口语旁白，放入 narration/)
+  engine.reset()
+})
+
+
+test('requirement and blueprint send image attachments to the selected sessions', async () => {
+  const received = [], originals = []
+  const mock = mockContext(['skill'], null, [], received)
+  mock.ctx.llm = { async resolveModelInfo() { return { inputModalities: ['text', 'image'] } } }
+  mock.ctx.attachments = { async saveImages(inputs) {
+    originals.push(...inputs)
+    return [{ attachmentId: 'uploaded-png' }]
+  } }
+  const engine = createEngine(mock.ctx)
+  const bytes = Buffer.from('same PNG bytes as the uploaded file')
+  const images = [{ id:'diagram', name:'原题.png', label:'[diagram] 供蓝图参考', read:async () => bytes }]
+  await engine.chatTurn({ text:'讲这道题', images })
+  await engine.chatTurn({ text:'把讲法再简化', images })
+  await engine.produce({ requirementText:'讲这道题', images })
+  assert.deepEqual(received.map(content => content.filter(item => item.type === 'image').map(item => item.attachment.attachmentId)), [
+    ['uploaded-png'], [], ['uploaded-png'],
+  ])
+  assert.equal(originals.length, 2)
+  for (const image of originals) {
+    assert.deepEqual(image.data, bytes)
+    assert.equal(image.mediaType, 'image/png')
+  }
+  engine.reset()
+})
+
+test('a text model and a failed image read tell the creator what was unavailable', async () => {
+  for (const supportsImages of [true, false]) {
+    const received = []
+    const mock = mockContext(['skill'], null, [], received)
+    mock.ctx.llm = { async resolveModelInfo() { return { inputModalities: supportsImages ? ['text', 'image'] : ['text'] } } }
+    mock.ctx.attachments = { async saveImages() { assert.fail('unreadable image cannot be stored') } }
+    const engine = createEngine(mock.ctx)
+    const images = [{ id:'diagram', name:'原题.png', read:async () => { throw new Error('missing image') } }]
+    const result = await engine.chatTurn({ text:'用原题作讲解', images })
+    const reason = supportsImages ? /原题.png.*读取失败/ : /当前模型不接收图片/
+    assert.match(received[0][0].text, reason)
+    assert.match(result.reply, reason)
+    assert.equal(received[0].some(block => block.type === 'image'), false)
+    engine.reset()
+  }
+})
+
+
+test('a model that rejects images can finish the dialogue with explicit image status', async () => {
+  const received = []
+  const mock = mockContext(['skill'], null, [], received, message =>
+    message.content.some(block => block.type === 'image') ? { code:'UNSUPPORTED_CONTENT' } : undefined)
+  mock.ctx.llm = { async resolveModelInfo() { return { inputModalities:['text','image'] } } }
+  mock.ctx.attachments = { async saveImages() { return [{ attachmentId:'uploaded-png' }] } }
+  const engine = createEngine(mock.ctx)
+  const images = [{id:'diagram', name:'原题.png', label:'原题图', read:async () => Buffer.from('png')}]
+  const result = await engine.chatTurn({text:'讲这张题图',images})
+  assert.deepEqual(received.map(content => content.some(block => block.type === 'image')), [true, false])
+  assert.match(result.reply, /当前模型不接收图片/)
   engine.reset()
 })

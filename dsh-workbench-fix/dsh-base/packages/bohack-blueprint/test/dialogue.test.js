@@ -86,3 +86,67 @@ test('需求上下文不注入制作专用文字并容忍缺失路径', async ()
     assert.ok(!context.includes('只供成片的全文'))
   } finally { await rm(workspace, { recursive: true, force: true }) }
 })
+
+
+test('需求须先保存供查看，修改后重新确认才可生成蓝图', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'bohack-review-'))
+  try {
+    const service = createService({}, { workspace })
+    await service.styles.select({ id: 'general' })
+    let response, calls = 0
+    const engine = { async chatTurn() { return response }, async produce() { calls++; throw new Error('已调用蓝图') } }
+    response = { reply: '缺少对象', blueprintRequested: true }
+    let result = await service.chat({ text: '做一本书的视频' }, engine)
+    assert.equal(result.generationError.code, 'REQUIREMENT_REVIEW_REQUIRED')
+    assert.equal(calls, 0)
+    response = { reply: '已整理', requirementMarkdown: '# 主题\n火山', blueprintRequested: true }
+    result = await service.chat({ text: '讲火山喷发，确认并生成蓝图' }, engine)
+    assert.equal(result.generationError.code, 'REQUIREMENT_REVIEW_REQUIRED')
+    assert.match((await service.requirement()).raw, /火山/)
+    const firstReview = (await service.requirement()).reviewHash
+    assert.equal(calls, 0)
+    response = { reply: '已更新', requirementMarkdown: '# 主题\n地震', blueprintRequested: true }
+    result = await service.chat({ text: '改讲地震，确认并生成蓝图' }, engine)
+    assert.equal(result.generationError.code, 'REQUIREMENT_REVIEW_REQUIRED')
+    assert.match((await service.requirement()).raw, /地震/)
+    await assert.rejects(service.generate({ requirementReviewHash:firstReview }, engine), { code:'STALE_REQUIREMENT' })
+    assert.equal(calls, 0)
+    response = { reply: '请求生成', blueprintRequested: true }
+    result = await service.chat({ text: '生成蓝图' }, engine)
+    assert.equal(result.generationError.code, 'REQUIREMENT_REVIEW_REQUIRED')
+    result = await service.chat({ text: '确认需求，生成蓝图' }, engine)
+    assert.match(result.generationError.message, /已调用蓝图/)
+    assert.equal(calls, 1)
+    await writeFile(path.join(workspace, 'outbox', '蓝图_v1.md'), '# 蓝图：地震')
+    const duplicate = await service.chat({ text: '确认需求，生成蓝图' }, engine)
+    assert.equal(duplicate.generationError.code, 'BLUEPRINT_EXISTS')
+    await assert.rejects(service.generate({ requirementReviewHash:(await service.requirement()).reviewHash }, engine), { code:'BLUEPRINT_EXISTS' })
+    assert.equal(calls, 1)
+  } finally { await rm(workspace, { recursive: true, force: true }) }
+})
+
+
+test('conversation images retain their reference and production roles', async (t) => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'bohack-image-roles-'))
+  t.after(() => rm(workspace, { recursive: true, force: true }))
+  const service = createService({}, { workspace })
+  const dataBase64 = Buffer.from('uploaded image bytes').toString('base64')
+  for (const [name, side, conversation] of [['题图.png','blueprint',true], ['原图.png','videomake',true], ['待审核.png','blueprint',false]]) {
+    await service.uploadAsset({ name, side, conversation, dataBase64 })
+  }
+  const engine = {
+    async chatTurn({ images }) {
+      assert.deepEqual(images.map(image => image.name), ['题图.png', '原图.png', '待审核.png'])
+      assert.match(images[0].label, /供蓝图参考/)
+      assert.match(images[1].label, /用于成片/)
+      assert.deepEqual(await images[0].read(), Buffer.from(dataBase64, 'base64'))
+      return { reply:'已整理', requirementMarkdown:'# 主题\n题图' }
+    },
+    async produce({ images }) {
+      assert.deepEqual(images.map(image => image.name), ['题图.png'])
+      throw new Error('已收到原题图')
+    },
+  }
+  await service.chat({ text:'讲附件里的题目' }, engine)
+  await assert.rejects(service.generate({}, engine), /已收到原题图/)
+})

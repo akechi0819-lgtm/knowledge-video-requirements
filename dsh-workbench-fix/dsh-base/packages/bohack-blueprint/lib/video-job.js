@@ -31,6 +31,12 @@ function normalizeEndpoint(baseUrl, suffix) {
   return trimmed.endsWith(suffix) ? trimmed : trimmed + suffix
 }
 
+export function requireOriginalImages(html, sections) {
+  const originals = sections.flatMap(section => section.assets || []).filter(asset => asset.originalUpload)
+  const missing = [...new Set(originals.filter(asset => !html.includes('../' + asset.image)).map(asset => '../' + asset.image))]
+  if (missing.length) throw new Error(`画面缺少已关联的原图：${missing.join('、')}。请在对应段落引用原文件，再提交成片。`)
+}
+
 export async function runVideoJob({ ctx, sessionId, dir, production, kit, settings = {}, model, provider, reasoningEffort, feedback, previousDir, resume = false, onProgress, skillsRoot = process.env.JIANGJIE_DESKTOP_WORKSPACE, executable }) {
   const selectedPackage = executable === undefined ? await resolveProductionSkill({ kit, repo, workspace: skillsRoot, style: production.style }) : executable
   const skillPackage = selectedPackage && await loadManagedSkillGuidance(selectedPackage)
@@ -112,6 +118,12 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
     for (const name of await readdir(path.join(dir, '现成素材'))) if (/\.(png|jpe?g|svg|webp)$/i.test(name)) available.add(`现成素材/${name}`)
   } catch (e) { if (e.code !== 'ENOENT') throw e }
   const assets = [...available]
+  const images = assets.filter(item => /\.(png|jpe?g|webp|svg)$/i.test(item)).map(name => ({
+    name, label: `制作素材原图：${name}`, read: () => readFile(path.join(dir, name)),
+  }))
+  let assetNotes = ''
+  try { assetNotes = await readFile(path.join(dir, '现成素材', '素材清单.md'), 'utf8') }
+  catch (error) { if (error.code !== 'ENOENT') throw error }
   const manifest = path.join(dir, 'asset-manifest.json')
   await writeFile(manifest, JSON.stringify({ root: dir, assets }))
   const style = (await import(pathToFileURL(path.join(kit, 'WORK/modules/video/style.mjs')).href)).default
@@ -321,13 +333,15 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
     if (previousDir && feedback && revised.size === 0) throw new Error('本次要求返工。请先按意见修改对应段落，再合成。')
     const useFilm = activeMode === 'film' && await hasSavedFilm()
     if (useFilm) {
-      await stat(filmPath)
+      requireOriginalImages(await readFile(filmPath, 'utf8'), production.sections)
       const filmBeats = beats.map(beat => ({ ...beat, role: 'prepared_film', timeMode: 'global' }))
       await writeFile(timings, JSON.stringify({ fps, beats: filmBeats }, null, 2))
       const preparedFilm = { ...production, sceneMode: 'film', film: 'film.html', sections: production.sections.map(s => ({ ...s, scene: 'film.html', timeMode: 'global' })) }
       await writeFile(path.join(scenes, 'production.json'), JSON.stringify(preparedFilm, null, 2))
     } else {
-      for (const id of ids) await stat(path.join(scenes, `${id}.html`))
+      for (const section of production.sections) {
+        requireOriginalImages(await readFile(path.join(scenes, `${section.id}.html`), 'utf8'), [section])
+      }
       const sceneBeats = beats.map(({ timeMode: _tm, ...beat }) => ({ ...beat, role: 'prepared_html' }))
       await writeFile(timings, JSON.stringify({ fps, beats: sceneBeats }, null, 2))
       await writeFile(path.join(scenes, 'production.json'), JSON.stringify(prepared, null, 2))
@@ -422,9 +436,9 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
   const reworkNote = !previousDir ? '' : previousHasFilm
     ? '\n本次为根据意见重新制作，可用 read_previous_film 查看上一版全片连续舞台 scenes/film.html。'
     : '\n本次为根据意见重新制作，可用 read_previous_scene 查看上一版对应段落。'
-  const prompt = `你是视频制作 Agent。制作方法 ${selectedPackage?.name || skillName} 已载入下文，不必重复调用 skill。保留方法中的讲述、设计与旁白对位标准；执行流程以本次网页制作契约为准：需求、蓝图和风格已确认，配音已生成；不重新选题、改旁白、提问或请求逐项确认，不执行本机脚本、不使用其他引擎。Skill 的历史个人偏好不代表本次用户要求。优先用 write_director_plan 落盘全局导演总谱，再用 write_film 创作全片单一连续舞台 scenes/film.html（共享同一视觉世界与常驻对象，消除跨段硬切）；仅在特殊兼容场景下回退到逐段 write_scene。主舞台 #stage 使用 window.__PLAN__.stage.width 和 height。宿主提供字幕区与所选风格声明的顶部栏／片尾；模型只在 Main Stage 内创作，保留解释内容所需的标注，避免把字幕、章节栏或出处栏再画进场景。用 data-protected-text 注册必须可读的关键文字块，确保可见时完全位于舞台内且彼此不重叠。给实际可见的镜头容器（在 film.html 中推荐直接标在 #stage 上并每帧调用 window.JJStage.syncShotId(stageEl, t)）标记 data-shot-id，值是当前时刻对应的蓝图 B 段号；标记应跟随实际画面，不能用隐藏占位元素。在连续舞台 scenes/film.html 中，window.seek(t) 接收全片全局秒数 t，宿主已自动注入 window.__TIMELINE__（含 fps、totalDuration、beats）与离线确定性动效底座 window.JJStage：请充分使用 JJStage.createCamera（对数空间虚拟摄影机，禁止给被缩放元素加 will-change）、JJStage.spring / springTrack（闭式物理弹簧）、JJStage.stagger（错峰入场）、JJStage.strokeReveal（SVG 路径生长）、JJStage.swapOpacity（交替淡入淡出避免重叠）、JJStage.beatAt / beatProgress / wordTime（按旁白词级时间锚点触发变化）与 JJStage.syncShotId。严格遵守反 PPT 与确定性红线：禁止每段清屏重画，禁止纯线性匀速位移，禁止用“静态方框 + 箭头 + 标签”敷衍旁白动词（画面必须真正演出旁白动词对应的机制变化，每段保持景别变化或微动态）；严禁引入外网 CDN，所有画面状态必须是时间 t 的纯函数，禁止 requestAnimationFrame、setTimeout、Date.now()、无种子 Math.random()（改用 JJStage.hash01）和 CSS transition/animation。演示两轮结果时，标清各自的条件和结果，切到新一轮时同步更新对应标记与结果。旁白、段落顺序、时长、总时间轴、混音与交付由宿主控制。图片通过 ../assets/文件名 或 ../现成素材/文件名引用；可用图片非空时优先复用；识别度不足、自带冲突 HUD 或无法演示动作时，按统一画风替换或重画。可用图片为空时直接用 HTML/SVG/CSS 创作画面。每个 beat 让观众看见蓝图中的具体对象发生什么变化，服从事实和已确认旁白。把出处保留在蓝图 facts 和宿主片尾，镜头内避免反复排免责声明、道德说教、逐屏学术脚注与「画面为示意」牌。准确性所需的限定照常保留。技术质检不代表已经完成事实核验或 OCR。\n完整制作方法：\n${skillPackage?.prompt || skillText}\n蓝图：${JSON.stringify(blueprint)}\n可用图片：${JSON.stringify(assets)}\n视觉风格：${JSON.stringify(production.style || null)}\n修改意见：${feedback || '无'}${reworkNote}`
+  const prompt = `你是视频制作 Agent。制作方法 ${selectedPackage?.name || skillName} 已载入下文，不必重复调用 skill。保留方法中的讲述、设计与旁白对位标准；执行流程以本次网页制作契约为准：需求、蓝图和风格已确认，配音已生成；不重新选题、改旁白、提问或请求逐项确认，不执行本机脚本、不使用其他引擎。Skill 的历史个人偏好不代表本次用户要求。优先用 write_director_plan 落盘全局导演总谱，再用 write_film 创作全片单一连续舞台 scenes/film.html（共享同一视觉世界与常驻对象，消除跨段硬切）；仅在特殊兼容场景下回退到逐段 write_scene。主舞台 #stage 使用 window.__PLAN__.stage.width 和 height。宿主提供字幕区与所选风格声明的顶部栏／片尾；模型只在 Main Stage 内创作，保留解释内容所需的标注，避免把字幕、章节栏或出处栏再画进场景。用 data-protected-text 注册必须可读的关键文字块，确保可见时完全位于舞台内且彼此不重叠。给实际可见的镜头容器（在 film.html 中推荐直接标在 #stage 上并每帧调用 window.JJStage.syncShotId(stageEl, t)）标记 data-shot-id，值是当前时刻对应的蓝图 B 段号；标记应跟随实际画面，不能用隐藏占位元素。在连续舞台 scenes/film.html 中，window.seek(t) 接收全片全局秒数 t，宿主已自动注入 window.__TIMELINE__（含 fps、totalDuration、beats）与离线确定性动效底座 window.JJStage：请充分使用 JJStage.createCamera（对数空间虚拟摄影机，禁止给被缩放元素加 will-change）、JJStage.spring / springTrack（闭式物理弹簧）、JJStage.stagger（错峰入场）、JJStage.strokeReveal（SVG 路径生长）、JJStage.swapOpacity（交替淡入淡出避免重叠）、JJStage.beatAt / beatProgress / wordTime（按旁白词级时间锚点触发变化）与 JJStage.syncShotId。严格遵守反 PPT 与确定性红线：禁止每段清屏重画，禁止纯线性匀速位移，禁止用“静态方框 + 箭头 + 标签”敷衍旁白动词（画面必须真正演出旁白动词对应的机制变化，每段保持景别变化或微动态）；严禁引入外网 CDN，所有画面状态必须是时间 t 的纯函数，禁止 requestAnimationFrame、setTimeout、Date.now()、无种子 Math.random()（改用 JJStage.hash01）和 CSS transition/animation。演示两轮结果时，标清各自的条件和结果，切到新一轮时同步更新对应标记与结果。旁白、段落顺序、时长、总时间轴、混音与交付由宿主控制。图片通过 ../assets/文件名 或 ../现成素材/文件名引用；附带的原图与路径一一对应。对于指定用于成片的原图，遵守蓝图与素材备注的用途。每个已关联的原图须在对应段落通过路径引用；保留题图几何和已确认内容，沿用原图叠加必要的讲解标注。可用图片为空时直接用 HTML/SVG/CSS 创作画面。每个 beat 让观众看见蓝图中的具体对象发生什么变化，服从事实和已确认旁白。把出处保留在蓝图 facts 和宿主片尾，镜头内避免反复排免责声明、道德说教、逐屏学术脚注与「画面为示意」牌。准确性所需的限定照常保留。技术质检不代表已经完成事实核验或 OCR。\n完整制作方法：\n${skillPackage?.prompt || skillText}\n蓝图：${JSON.stringify(blueprint)}\n可用图片：${JSON.stringify(assets)}\n素材备注：${assetNotes || '无'}\n视觉风格：${JSON.stringify(production.style || null)}\n修改意见：${feedback || '无'}${reworkNote}`
   const taskPrompt = `${prompt}${resume ? `\n${resumeInstructions(savedScenes, savedFilmAtStart, savedPlanAtStart)}` : ''}\n按蓝图与视觉规则创作连续舞台 HTML/CSS/JS。\n本次标准执行顺序：1. tts_durations 获取真实配音时长与全局时间轴 → 2. write_director_plan 制定并校验全局导演总谱（单一世界、色彩语义、2-5 个常驻对象、跨段桥接、景别曲线）→ 3. ${resume ? '检查并完善已保存的连续舞台（或补齐缺失段落）' : 'write_film 用 window.JJStage 编写全片单一连续舞台 scenes/film.html'} → 4. preview_motion 抽检关键段落动作（mode="beat"）和核心段间交界（mode="transition"），若发现硬切闪跳、动作未发生、文字重叠或构图空洞，修正 film.html 并复查受影响区域 → 5. submit 渲染、自动质检并提交。默认只审一轮；仅自动修复脚本或播放错误、硬切闪跳、动作缺失、主体缺失或严重遮挡，实际脚本错误继续修到可运行；静帧装饰与主观审美建议不拦交片、不新增用户确认。`
-  await measure('agent', () => runVideoAgent({ ctx, sessionId, cwd, model, provider, reasoningEffort, prompt: taskPrompt, tools, onProgress, onTiming: timing,
+  await measure('agent', () => runVideoAgent({ ctx, sessionId, cwd, model, provider, reasoningEffort, prompt: taskPrompt, tools, images, onProgress, onTiming: timing,
     retryInstruction: async () => `${resumeInstructions(await listSavedScenes(), await hasSavedFilm(), await hasSavedDirectorPlan())} 完成尚未做的动态/衔接预览检查后调用 submit；沿用已生成的配音。`,
   }))
   if (!composed) throw new Error('视频 Agent 未完成成片')
