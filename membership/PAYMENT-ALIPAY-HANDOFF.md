@@ -88,7 +88,7 @@
 
 ## 剩余待办
 
-1. **队友（服务器，先决，唯一剩余阻塞项）**：runbook §1 依赖更新（`npm ci`，字节级一致 manifest）→ §2 管理员更新 `/usr/local/sbin/jiangjie-deploy-membership` → §3 写入生产 env：`ALIPAY_APP_ID=2021007129614164`、`ALIPAY_PUBLIC_KEY`（值来自 `C:/Users/Terry/.config/2021007129614164-alipayPublicKey.keytext`，由 Terry 转交）、`ALIPAY_PRIVATE_KEY`（PKCS#1，Terry 走安全渠道给队友，**绝不经过聊天**）、`ALIPAY_GATEWAY=https://openapi.alipay.com/gateway.do`；删除全部 `EPAY_*`。
+1. **队友（服务器，先决，唯一剩余阻塞项）**：按 [`TEAMMATE-DEPLOY-EXECUTION.md`](TEAMMATE-DEPLOY-EXECUTION.md)（自包含一次性执行单，2026-12-02 交付，可直接发给队友的 Agent）完成 runbook §1 依赖更新（`npm ci`，字节级一致 manifest）→ §2 管理员更新 `/usr/local/sbin/jiangjie-deploy-membership` → §3 写入生产 env：`ALIPAY_APP_ID=2021007129614164`、`ALIPAY_PUBLIC_KEY`（值来自 `C:/Users/Terry/.config/2021007129614164-alipayPublicKey.keytext`，由 Terry 转交）、`ALIPAY_PRIVATE_KEY`（PKCS#1，Terry 走安全渠道给队友，**绝不经过聊天**）、`ALIPAY_GATEWAY=https://openapi.alipay.com/gateway.do`；删除全部 `EPAY_*`。
 2. **Terry**：把应用私钥与支付宝公钥安全转给队友；确定评委邀请码数量。§1-3 完成确认后立即合入 PR #27。
 3. **合入后**：CI 自动部署 → runbook §5 反代 POST 放行检查与服务健康 → §6 Terry 真实 6 元支付验收并回填上表。
 4. **黑客松（12.09 23:59 截止）**：按 runbook §8 生成并发放评委一次性邀请码（方案已于 2026-12-01 确认）、复核官网下载入口、准备演示材料；建议 12.07 前完成验收留缓冲。
