@@ -1,14 +1,16 @@
 # 讲界会员服务 · 支付宝 AI 网页应用收款交接
 
-日期：2026-12-01（最终状态）。范围：代码集成（EPay→支付宝官方「AI 网页应用收款」alipay.trade.page.pay）已完成并通过沙箱验收；部署流水线适配与生产切换 runbook 已交付。**生产部署由队友照 [`PAYMENT-ALIPAY-PRODUCTION-RUNBOOK.md`](PAYMENT-ALIPAY-PRODUCTION-RUNBOOK.md) 执行，尚未执行；真实收款验收待完成。** 客户端零改动。
+日期：2026-12-02（最终状态）。范围：代码集成（EPay→支付宝官方「AI 网页应用收款」alipay.trade.page.pay）已完成并通过沙箱验收；**支付宝侧签约已生效、生产应用已上线（APPID 2021007129614164）**；部署流水线适配与生产切换 runbook 已交付。**生产部署由队友照 [`PAYMENT-ALIPAY-PRODUCTION-RUNBOOK.md`](PAYMENT-ALIPAY-PRODUCTION-RUNBOOK.md) 执行，尚未执行；真实收款验收待完成。** 客户端零改动。
 
-## 2026-12-01 主对话复核（实际证据，非自报）
+## 2026-12-02 开通完成（实际证据，非自报）
 
-- **签约：已提交，等待生效。** P1「支付宝商家开通」会话记录：MCC 在线工具（A0003_B0112），3 张截图上传成功，签约提交成功（约 13:37 本地时间）。生效状态因网络阻断暂无法查询。
-- **应用：未创建，无生产 APPID。** P1 停在「收集应用公钥」步骤（会话最后一条消息即公钥索取），用户未提供公钥，应用分支未推进。Downloads 无密钥工具与密钥文件。**这是生产部署的先决缺口。**
-- **网络阻断（约 14:22 后出现）：** 当前 WLAN 对 opengw.alipay.com / openapi.alipay.com 的 443 端口做透明拦截（明文 HTTP 404，TLS 握手 SEC_E_INVALID_TOKEN；IP 直连同样失败），www.alipay.com 与 GitHub 正常。13:41 沙箱创建时 MCP 尚可用。恢复方式：切换网络（手机热点）或启用 VPN 隧道后，重试 Skill 查询。
+- **签约：已生效（SIGNED_EFFECTIVE）。** 2026-12-01 用户切换网络后，主对话经 Skill 实际查询确认签约已生效；登录与授权范围（scope + MCC）校验通过。MCC 在线工具（A0003_B0112）。
+- **应用：已创建并上线（ON_LINE）。** 2026-12-02 用 Terry 提供的应用公钥完成：应用创建（APPID **2021007129614164**，名称 OpenApp_660433_l2q7，WEBAPP 类型）→ 公钥确认页扫码确认（RSA2）→ 提审 → 复核为已上线。支付宝公钥已导出至本机 `C:/Users/Terry/.config/2021007129614164-alipayPublicKey.keytext`（供生产 env `ALIPAY_PUBLIC_KEY` 使用，不入库）。
+- **Alipay Skill 收口：** onboarding closeout 已渲染并送达，结论「支付产品-产品开通已完成」（签约已生效 + 应用已上线且配置完整）。
+- **环境备注（排障记录）：** 本机 Git Bash (MSYS) 在子进程 argv 中出现字面 `[]` 时确定性崩溃（0xC0000005），`app create-from-snapshot` 契约固定传 `--previous-candidates-json []` 会触发；绕行方式为在 bash 内部构造该字符串后直接调用 Skill 登记脚本 `app.sh`（未改动任何脚本/契约）。后续 Windows 侧复用该经验即可。
+- **网络阻断已解除：** 原 WLAN 对 opengw.alipay.com / openapi.alipay.com 的 443 透明拦截，用户切换网络后 MCC/签约/应用查询全部成功。
 - **代码与测试：** 主对话实际复跑 `npm test` 22/22 通过；alipay.mjs / payment-http.mjs 安全校验逐项核验合格；沙箱配置已 gitignore 且未跟踪。
-- **发布状态：** 分支已推送，PR #27 OPEN 且 MERGEABLE。**合入被阻**：runbook §1-3 服务器准备需要生产 APPID 与私钥，应用未创建前不得合入（否则 CI 部署必然失败）。
+- **发布状态：** 分支已推送，PR #27 OPEN 且 MERGEABLE。**合入唯一剩余先决：队友完成 runbook §1-3 服务器准备**（生产 APPID 与支付宝公钥已就绪，私钥由队友直写服务器 env）。
 
 ## 改动文件清单
 
@@ -44,6 +46,8 @@
 
 三项必填缺任一项 → 配置为 null → `purchaseAvailable:false`，创建订单返回 `503 payment_unconfigured`。
 
+已就绪的取值：`ALIPAY_APP_ID=2021007129614164`；`ALIPAY_PUBLIC_KEY` 取本机 `C:/Users/Terry/.config/2021007129614164-alipayPublicKey.keytext` 内容（由 Terry 转给队友写入）；`ALIPAY_PRIVATE_KEY` 仅由 Terry 经安全渠道交队友在服务器直写，绝不经过聊天、仓库、日志或 shell 历史。
+
 沙箱模式：`ALIPAY_SANDBOX=true` 且项目根存在 `.alipay-sandbox.json`（由支付宝 Skill `sandbox ensure` 生成并后置校验，已 gitignore，不入库）。沙箱网关固定 `https://openapi-sandbox.dl.alipaydev.com/gateway.do`；生产 env 凭据优先于沙箱文件。沙箱应用 APPID：9021000173634490。
 
 ## 沙箱状态与验收证据
@@ -72,7 +76,7 @@
 
 | 项 | 结果 |
 |---|---|
-| 签约生效 / 应用上线确认 | 签约已提交待生效；**应用未创建**（见复核节） |
+| 签约生效 / 应用上线确认 | **签约已生效 + 应用已上线（2026-12-02 实查）**：APPID 2021007129614164，支付宝公钥已导出本机 |
 | A 服务健康 | 待验证 |
 | B 收款可用（purchaseAvailable:true） | 待验证 |
 | C 下单返回真实生产收银台 | 待验证 |
@@ -84,9 +88,8 @@
 
 ## 剩余待办
 
-1. **Terry（先决）**：① 恢复支付宝 API 网络（切热点或启 VPN）；② 用官方密钥工具（https://opendocs.alipay.com/isv/02kipk）生成 RSA2 密钥对，把**应用公钥**发给 Agent（私钥自留，PKCS#1 转换后供服务器 env 用）。之后 Agent 续办应用创建→公钥确认→提审→上线，再查签约生效。
-2. **Terry**：确定评委邀请码数量；应用上线+服务器准备完成后合入 PR #27。
-2. **队友（服务器，先于合入）**：runbook §1 依赖更新（`npm ci`）→ §2 管理员更新 `/usr/local/sbin/jiangjie-deploy-membership` → §3 写入生产 env（私钥直写）。
+1. **队友（服务器，先决，唯一剩余阻塞项）**：runbook §1 依赖更新（`npm ci`，字节级一致 manifest）→ §2 管理员更新 `/usr/local/sbin/jiangjie-deploy-membership` → §3 写入生产 env：`ALIPAY_APP_ID=2021007129614164`、`ALIPAY_PUBLIC_KEY`（值来自 `C:/Users/Terry/.config/2021007129614164-alipayPublicKey.keytext`，由 Terry 转交）、`ALIPAY_PRIVATE_KEY`（PKCS#1，Terry 走安全渠道给队友，**绝不经过聊天**）、`ALIPAY_GATEWAY=https://openapi.alipay.com/gateway.do`；删除全部 `EPAY_*`。
+2. **Terry**：把应用私钥与支付宝公钥安全转给队友；确定评委邀请码数量。§1-3 完成确认后立即合入 PR #27。
 3. **合入后**：CI 自动部署 → runbook §5 反代 POST 放行检查与服务健康 → §6 Terry 真实 6 元支付验收并回填上表。
 4. **黑客松（12.09 23:59 截止）**：按 runbook §8 生成并发放评委一次性邀请码（方案已于 2026-12-01 确认）、复核官网下载入口、准备演示材料；建议 12.07 前完成验收留缓冲。
 5. 异常时按 runbook §7 回滚（服务器准备先于 revert 合入）；回滚后 pending 支付宝订单逐单退款或人工闭环。
