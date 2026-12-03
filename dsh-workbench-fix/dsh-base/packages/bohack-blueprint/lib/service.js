@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process'
 import { childEnvironment, findExecutable, systemTool } from './runtime.js'
 import { createProduction } from './production.js'
 import { productionErrorMessage } from './production-error.js'
+import { sourceImage } from './agent-images.js'
 import { assetPlan, inheritAssetPlan, assignAssetPlan, withAssetLock, writeAssetLedger } from './asset-plan.js'
 import { createGeneratedAssets } from './generated-assets.js'
 import { createSettings } from './settings.js'
@@ -368,6 +369,8 @@ export function createService(ctx, config = {}) {
 
     // 素材目录（视角翻译表）摘要：蓝图对全部素材概念知晓级可见（名字+备注+侧别语义）。
     const allAssets = await readAssetLines()
+    const images = allAssets.filter(asset => asset.type === 'image' && asset.side === 'blueprint' && (asset.conversation || asset.trust === 'vetted'))
+      .map(asset => ({ id: asset.id, ...sourceImage(root, asset, `[${asset.id}] 参考原图《${asset.name}》${asset.note ? '。' + asset.note : ''}`) }))
     const assetDirectory = allAssets.map(a => {
       const side = a.side || (a.type === 'text' ? 'blueprint' : 'videomake')
       const declared = a.declared && !a.path ? '【声明态·未实现】' : ''
@@ -383,7 +386,7 @@ export function createService(ctx, config = {}) {
       result = await engine.produce({
         action, requirement, requirementText, rulesText, previousDoc,
         textAssets: allAssets.filter(a => a.type === 'text' && a.side !== 'videomake' && a.trust === 'vetted'),
-        assetDirectory,
+        assetDirectory, images,
         feedbackText, feedback: state.pendingFeedback || null,
         version: next, config, options, onProgress,
         ...(selectedSkill?.kind === 'skill' || selectedSkill?.kind === 'preset' ? { skill: selectedMetadata } : selectedSkill ? { style: selectedMetadata } : {}),
@@ -483,7 +486,11 @@ export function createService(ctx, config = {}) {
     const raw = await readFile(requirementPath(), 'utf8').catch(() => '')
     const hash = createHash('sha256').update(raw).digest('hex')
     if (!raw || state.requirementDirty || (state.requirementHash && hash !== state.requirementHash) || (!state.requirementHash && await exists(dialoguePath()))) {
-      throw new ServiceError('需求单尚未整理或已与最新对话不一致，请先明确要求整理需求。', 'NO_CURRENT_REQUIREMENT')
+      throw new ServiceError('需求单尚未生成或已与最新对话不一致，请先补充或更新需求。', 'NO_CURRENT_REQUIREMENT')
+    }
+    if (options.requirementReviewHash) {
+      if (options.requirementReviewHash !== hash) throw new ServiceError('需求单已更新，请查看最新版后再确认。', 'STALE_REQUIREMENT')
+      if (await latestVersion()) throw new ServiceError('当前需求已生成蓝图，请到蓝图页查看。', 'BLUEPRINT_EXISTS')
     }
     return produce('generate', options, engine, onProgress)
   }
@@ -559,6 +566,7 @@ export function createService(ctx, config = {}) {
       stage: state.stage, currentVersion: n, versions: vs,
       requirement: state.requirement || null,
       hasRequirement: await exists(requirementPath()),
+      requirementDirty: !!state.requirementDirty,
       hasFeedback: await exists(feedbackPath()),
       blueprintSkill: n ? (await readJson(path.join(dirs.outbox, `蓝图_v${n}.技能.json`), null))?.name || null : null,
       selectedBlueprintSkill: (({ id, name }) => id ? { id, name } : null)(await styles.blueprintSkill() || {}),
@@ -679,6 +687,7 @@ export function createService(ctx, config = {}) {
       addedAt: now(),
     }
     if (side) entry.side = side
+    if (asset.conversation === true) entry.conversation = true
     const declared = side === 'videomake' && asset.declared === true && !entry.path
     if (declared) entry.declared = true
     await withAssetLock(root, async () => {
@@ -806,7 +815,7 @@ export function createService(ctx, config = {}) {
   }
 
   /** Upload a dropped file into the dirty zone (sources/) and register it. */
-  async function uploadAsset({ name, dataBase64, note, side, declarationId } = {}) {
+  async function uploadAsset({ name, dataBase64, note, side, declarationId, conversation } = {}) {
     if (typeof name !== 'string' || !name || typeof dataBase64 !== 'string' || !dataBase64) throw new ServiceError('需要 name 与 dataBase64', 'BAD_INPUT')
     if (side !== undefined && !['blueprint', 'videomake'].includes(side)) throw new ServiceError('素材用途无效', 'BAD_INPUT')
     const limit = 10 * 1024 * 1024
@@ -833,7 +842,7 @@ export function createService(ctx, config = {}) {
     const rel = 'sources/' + path.basename(file)
     if (declarationId !== undefined) return realizeAsset({ id: declarationId, path: rel })
     const r = await addAsset({
-      name: safe, type, side,
+      name: safe, type, side, conversation: type === 'image' && conversation === true,
       path: rel, trust: 'unvetted', note: assetNote, addedBy: '创作者',
     })
     return { ok: true, ...r }
@@ -843,7 +852,7 @@ export function createService(ctx, config = {}) {
   const dialoguePath = () => path.join(dirs.dialogue, DIALOGUE_FILE)
   const adjustmentsPath = () => path.join(dirs.outbox, ADJUSTMENTS_FILE)
 
-  async function chatContextText() {
+  async function chatContextText(assets) {
     const reqRaw = await readFile(requirementPath(), 'utf8').catch(() => '')
     const n = await latestVersion()
     let blueprintSummary = produceInFlight ? '蓝图正在生成或修订中，请勿重复提交。' : '(尚无蓝图)'
@@ -854,11 +863,12 @@ export function createService(ctx, config = {}) {
         ...doc.sections.map(s => `- ${s.id}｜${s.title}`),
       ].join('\n')
     }
-    const attachments = (await readAssetLines()).filter(a => a && typeof a.path === 'string' && a.path.startsWith('sources/'))
+    const attachments = assets.filter(a => a && typeof a.path === 'string' && a.path.startsWith('sources/'))
     const references = attachments.map(asset => asset.type === 'text' && asset.side !== 'videomake'
       ? `- ${asset.name}（${asset.path}）\n${String(asset.note ?? '').slice(0, 3000)}`
-      : `- ${asset.name}（${asset.path}，仅登记了文件）`)
-    const declared = (await readAssetLines()).filter(a => a && a.side === 'videomake' && a.declared && !a.path)
+      : asset.type === 'image' ? `- [${asset.id}] ${asset.name}（${asset.side === 'blueprint' ? '供蓝图参考' : '用于成片'}，图片以消息附件为准）`
+        : `- ${asset.name}（${asset.path}，仅登记了文件）`)
+    const declared = assets.filter(a => a.side === 'videomake' && a.declared && !a.path)
     const filmState = await productionService.status()
     const declaredSummary = declared.length
       ? ['## 蓝图声明的待实现素材（声明态，红标）', '创作者要求实现某条时：按其指定的方式做出实物（上网找图下载到 sources/、生图、手绘 SVG 等均可），保存到 sources/ 后调用 realize_asset 用文件路径转正。', ...declared.map(a => `- ${a.id}《${a.name}》${a.note ? '—— ' + a.note : ''}`), ''].join('\n')
@@ -868,7 +878,7 @@ export function createService(ctx, config = {}) {
       ...(declaredSummary ? [declaredSummary] : []),
       `项目阶段：${(await getState()).stage || 'empty'}`,
       '',
-      '## 当前需求单全文（inbox/需求.md，仅在创作者明确要求整理需求时更新它）',
+      '## 当前需求单全文（inbox/需求.md，信息充分或需求修改后及时更新）',
       reqRaw ? reqRaw.slice(0, 12000) : '(还没有需求单——创作者的第一句话可能就是需求的起点)',
       '',
       '## 蓝图现状',
@@ -889,6 +899,7 @@ export function createService(ctx, config = {}) {
     await ensureDirs()
     const initialVersion = await latestVersion()
     const stateBeforeAction = await getState()
+    const requirementBeforeAction = await readFile(requirementPath(), 'utf8').catch(() => '')
     const alreadyFinalized = stateBeforeAction.stage === 'finalized' && stateBeforeAction.finalized?.version === initialVersion
     const skillText = message.replace(/[“”「」『』"]/g, '')
     const skillClause = skillText.split(/[，,；;。！？?]/, 1)[0]
@@ -943,7 +954,15 @@ export function createService(ctx, config = {}) {
       onProgress?.(event)
     }
     let turn
-    try { turn = directAction ? { reply: '' } : await engine.chatTurn({ text: message, contextText: await chatContextText(), historyText, onProgress: progress }) }
+    try {
+      if (directAction) turn = { reply: '' }
+      else {
+        const assets = await readAssetLines()
+        const images = assets.filter(asset => asset.type === 'image' && asset.path && !asset.generatedAssetId && asset.addedBy === '创作者')
+          .map(asset => ({ id: asset.id, ...sourceImage(root, asset, `[${asset.id}] 原图《${asset.name}》｜${asset.side === 'blueprint' ? '供蓝图参考' : '用于成片'}${asset.note ? '。' + asset.note : ''}`) }))
+        turn = await engine.chatTurn({ text: message, contextText: await chatContextText(assets), historyText, images, onProgress: progress })
+      }
+    }
     catch (e) {
       await writeRun({ action: 'chat', ok: false, error: String(e?.message || e), ms: Date.now() - t0 })
       throw new ServiceError(`需求助手不可用：${e?.message || e}`, 'CHAT_FAILED')
@@ -1102,6 +1121,12 @@ export function createService(ctx, config = {}) {
       }
     }
     if (blueprintSkillSelection && initialVersion && !skillOnly && !turn?.blueprintRequested) reply += `\n\n已选择「${blueprintSkillSelection.name}」；已应用于当前版本的制作风格。`
+    const changedThisTurn = turn?.requirementChanged || (turn?.requirementMarkdown && String(turn.requirementMarkdown).trim() + '\n' !== requirementBeforeAction)
+    const redraft = initialVersion && !stateBeforeAction.requirementNeedsRevision && /(?:重新|再)(?:起草|生成)(?:一版)?蓝图/.test(message)
+    const confirmsRequirement = affirmative(message) && (redraft || /(?:确认|同意|认可|没问题|可以|就按|按这(?:份|个|些)|按当前需求)/.test(message))
+    const needsRequirementReview = turn?.blueprintRequested && (!requirementBeforeAction || stateBeforeAction.requirementDirty || changedThisTurn || !confirmsRequirement)
+    if (needsRequirementReview && !saveError && turn?.requirementMarkdown) reply = '需求单已更新，请先在右侧查看；可以继续补充或修改，确认后再生成蓝图。'
+    else if (needsRequirementReview && !saveError && requirementBeforeAction) reply = '请先查看需求单；可以继续补充或修改，确认后再生成蓝图。'
     await appendDialogue('user', message)
     await appendDialogue('assistant', reply)
     if (activities.length) {
@@ -1112,6 +1137,8 @@ export function createService(ctx, config = {}) {
     if (turn?.blueprintRequested) {
       try {
         if (saveError) throw saveError
+        if (needsRequirementReview) throw new ServiceError('请先查看当前需求单，确认后再生成蓝图。', 'REQUIREMENT_REVIEW_REQUIRED')
+        if (initialVersion && !stateBeforeAction.requirementNeedsRevision && !redraft) throw new ServiceError('当前需求已生成蓝图，请到蓝图页查看。', 'BLUEPRINT_EXISTS')
         onProgress?.({ type: 'status', text: '开始生成蓝图' })
         generation = await generate({}, engine, onProgress)
       } catch (e) { generationError = { code: e.code || 'ENGINE_FAILED', message: briefError(e.message || e) } }
@@ -1232,6 +1259,7 @@ export function createService(ctx, config = {}) {
     return {
       ok: true, file: 'inbox/' + REQUIREMENT_FILE, raw, empty: !raw,
       meta: state.requirement || null,
+      reviewHash: raw && !state.requirementDirty ? createHash('sha256').update(raw).digest('hex') : null,
     }
   }
 

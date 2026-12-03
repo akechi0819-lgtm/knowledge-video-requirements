@@ -834,8 +834,8 @@ test('用户上传素材由生产流程传入视频 Agent 的可用图片清单'
     await writeFile(path.join(modules, 'pipeline.mjs'), 'export const preparedFrames = ds => ds.map(d => d * 30); export function seedTtsCache() {}')
     await writeFile(path.join(modules, 'isolated-page.mjs'), 'export function installSceneRoutes() {}')
     await writeFile(path.join(modules, 'tts_driver.py'), `const fs = require('node:fs'); const input = JSON.parse(fs.readFileSync(process.argv[2])); fs.writeFileSync(process.argv[7], JSON.stringify({segments:input.segments.map(s => ({id:s.id,duration:1}))}));`)
-    let prompt, sessions = []
-    const ctx = { agentPresets:{ mount:async () => {} }, agents:{ create:async ({ setup, sessionId }) => {
+    let prompt, sessions = [], sentImages = []
+    const ctx = { attachments:{ saveImages:async images => { sentImages.push(...images); return images.map((_, i) => ({id:`image-${i}`})) } }, agentPresets:{ mount:async () => {} }, agents:{ create:async ({ setup, sessionId }) => {
       sessions.push(sessionId)
       await setup({ tools:{register(){}, guard(){}, view:() => ({restrictableNames:[]}), restrict(){}}, on(){} })
       return { agent:{ followup:async message => { prompt = message.content[0].text; throw new Error('测试停止制作') }, cancel(){} } }
@@ -868,6 +868,7 @@ test('用户上传素材由生产流程传入视频 Agent 的可用图片清单'
     assert.ok(manifest.assets.includes(bound))
     assert.ok(manifest.assets.includes('现成素材/人物.png'))
     assert.ok(prompt.includes('可用图片：' + JSON.stringify(manifest.assets)))
+    assert.ok(sentImages.some(item => item.data.equals(image) && item.mediaType === 'image/png'))
     assert.equal(generatedCalls, 0)
     assert.equal(sessions.length, 1)
     assert.match(sessions[0], /^bohack-video-/)

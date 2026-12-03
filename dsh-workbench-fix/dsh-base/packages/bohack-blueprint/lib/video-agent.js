@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { writeFile } from 'node:fs/promises'
 import { registerSkillExecution } from './skill-process.js'
+import { prepareAgentImages } from './agent-images.js'
 
 const toolActivities = new Map([
   ['skill', '正在加载风格规范…'],
@@ -36,14 +37,14 @@ function isTransientStreamError(error) {
 
 // Each production job gets its own host session and cwd. The caller owns the
 // actual production tools and validates their outputs.
-export async function runVideoAgent({ ctx, sessionId, cwd, model, provider, reasoningEffort, prompt, tools, onProgress, onTiming, preset = 'bohack-video', continuation, retryInstruction, runtime, submitTool = 'submit', statusText = '正在制作视频' }) {
+export async function runVideoAgent({ ctx, sessionId, cwd, model, provider, reasoningEffort, prompt, tools, images = [], onProgress, onTiming, preset = 'bohack-video', continuation, retryInstruction, runtime, submitTool = 'submit', statusText = '正在制作视频' }) {
   const agents = ctx.get?.('agents') || ctx.agents
   const presets = ctx.get?.('agentPresets') || ctx.agentPresets
   if (!agents?.create || !presets?.mount) throw new Error('DSH 制作会话服务不可用')
   if (!cwd || !prompt || !Array.isArray(tools) || !tools.some(tool => tool.name === submitTool)) {
     throw new Error('制作会话缺少工作目录、提示词或 submit 工具')
   }
-  const llm = runtime && model && provider ? ctx.get?.('llm') || ctx.llm : undefined
+  const llm = model && provider ? ctx.get?.('llm') || ctx.llm : undefined
   const names = new Set(tools.map(tool => tool.name))
   if (names.size !== tools.length) throw new Error('制作工具名称重复')
   let submitted = false
@@ -255,6 +256,9 @@ export async function runVideoAgent({ ctx, sessionId, cwd, model, provider, reas
     })
   }
   try {
+    const prepared = await prepareAgentImages(ctx, { provider, model }, images)
+    if (prepared.failures.length) throw new Error(`制作素材无法提供给模型，制作已暂停：${prepared.failures.join('；')}`)
+    const imageBlocks = prepared.content
     handle = await agents.create({ sessionId: activeSessionId, meta: { cwd: path.resolve(cwd) }, agentOptions: { provider, model, ...(reasoningEffort != null ? { reasoningEffort } : {}) }, setup })
     // Pin the internal session title before its first prompt to avoid a second model request.
     const sessionTitle = ctx.get?.('sessionTitle') || ctx.sessionTitle
@@ -269,10 +273,12 @@ export async function runVideoAgent({ ctx, sessionId, cwd, model, provider, reas
         let previousProgress = 0
         let retries = 0
         let instruction = prompt
+        let firstTurn = true
         while (!submitted && !stopped) {
           const ended = new Promise(resolve => { resolveTurnEnd = resolve })
           armActivity()
-          await handle.agent.followup({ role: 'user', content: [{ type: 'text', text: instruction }], source: { kind: 'user' }, id: randomUUID() })
+          await handle.agent.followup({ role: 'user', content: [{ type: 'text', text: instruction }, ...(firstTurn ? imageBlocks : [])], source: { kind: 'user' }, id: randomUUID() })
+          firstTurn = false
           await ended
           if (submitted || stopped) return
           if (turnReason?.kind === 'error') {

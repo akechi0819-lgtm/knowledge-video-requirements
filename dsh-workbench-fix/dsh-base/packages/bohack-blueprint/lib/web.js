@@ -392,9 +392,11 @@ export function createWebHandler(legacyService, legacyEngine, ctx, threads, vide
         case '/bohack/api/styles-remove': out = await service.styles.remove(body); break
         case '/bohack/api/ingest':   out = await service.ingest(body); break
         case '/bohack/api/generate':
-          // fresh:true = 换车（新需求单 → 新蓝图会话），丢弃旧会话句柄。
           out = await runTurn(engine, async () => {
-            if (body.fresh) engine.reset()
+            if (body.fresh === true && (await service.status()).currentVersion) engine.reset()
+            else if (typeof body.requirementReviewHash !== 'string' || !/^[a-f0-9]{64}$/.test(body.requirementReviewHash)) {
+              throw Object.assign(new Error('请先查看并确认需求单，再起草蓝图。'), { code: 'REQUIREMENT_REVIEW_REQUIRED' })
+            }
             return service.generate(body, engine, streaming ? emit : undefined)
           }); break
         case '/bohack/api/revise':   out = await runTurn(engine, () => service.revise(body, engine)); break

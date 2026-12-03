@@ -471,3 +471,17 @@ test('propagates attachment service errors instead of reporting a successful pre
   await runVideoAgent({ ctx, cwd: '/tmp', prompt: 'make', tools: [...tools, { name: 'preview', description: '', parameters: { type: 'object' }, execute: async () => ({ ok: true, path: 'preview.png', image: { mimeType: 'image/png', data: 'aW1hZ2U=' } }) }] })
   assert.match(failure?.message || '', /attachment service failed/)
 })
+
+
+test('sends production image bytes as attachments and rejects a text-only model', async () => {
+  const { ctx, state } = host(async registered => { await registered.get('submit').execute({}) })
+  let saved
+  ctx.attachments = { saveImages: async images => { saved = images; return [{ id: 'image-ref' }] } }
+  ctx.llm = { resolveModelInfo: async () => ({ inputModalities: ['text', 'image'] }) }
+  const bytes = Buffer.from('original image')
+  await runVideoAgent({ ctx, cwd: '/tmp', model: 'm', provider: 'p', prompt: 'make', tools, images: [{ name: '题图.png', read: async () => bytes }] })
+  assert.deepEqual(saved, [{ data: bytes, mediaType: 'image/png', name: '题图.png' }])
+  assert.deepEqual(state.message.content.at(-1), { type: 'image', attachment: { id: 'image-ref' } })
+  ctx.llm.resolveModelInfo = async () => ({ inputModalities: ['text'] })
+  await assert.rejects(runVideoAgent({ ctx, cwd: '/tmp', model: 'm', provider: 'p', prompt: 'make', tools, images: [{ name: '题图.png', read: async () => bytes }] }), /不接收图片/)
+})
