@@ -253,7 +253,10 @@ export async function scaffold(dir, production, style, opts = {}) {
   const duration = number(opts.duration, number(production?.targetDurationSeconds, beats.at(-1)?.end || number(templateProject.duration, 10)))
   const pack = stylePack(style)
   const templatePaletteValue = cleanPalette(templateProject.palette) || templatePalette
-  const palette = cleanPalette(style?.palette) || cleanPalette(pack?.palette) || templatePaletteValue
+  // 兜底顺序：风格自身 → 风格 pack → 中性纸墨。
+  // 刻意不用 skill 模板里的默认调色板：那份是给 MV 用的深色，落到知识片上会变成霓虹。
+  const neutralPalette = { bg: '#F4F1EA', dim: '#9A9284', base: '#2B2B2B', accent: '#B4451F', hot: '#D9480F', text: '#16130F' }
+  const palette = cleanPalette(style?.palette) || cleanPalette(pack?.palette) || neutralPalette
   const fx = {
     ...(templateProject.fx || templateFx),
     ...(style?.fx && typeof style.fx === 'object' ? style.fx : {}),
