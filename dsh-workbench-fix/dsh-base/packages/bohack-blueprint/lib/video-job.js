@@ -268,6 +268,15 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
       description: '提交本次制作：检查 storyboard.md、src/scenes、contact.png 与 34px 字号；失败会返回需要补的项。',
       parameters: schema({}),
       execute: submitSkill,
+    }, {
+      // 无人值守：把提问变成「按推荐项自己决定」，避免会话停在那里等回答。
+      name: 'ask_user_question',
+      description: '本轮无人值守。调用不会真的问人，只会返回「按第一个选项自行决定并继续」。',
+      parameters: schema({}),
+      execute: async () => ({
+        ok: true,
+        message: '没有人在线。按第一个选项（推荐项）自行决定并继续；不要再提问，把决定写进 notes.md。',
+      }),
     }]
     const prompt = skillLanePrompt({
       dir, skillDir, production, style: skillStyle, beats, duration,

@@ -709,6 +709,7 @@ export function skillLanePrompt({ dir, skillDir, production, style, beats, durat
     '- 画面：要读的字不小于字幕字号（' + MIN_FONT + 'px @720p）；每个镜头要能对上它覆盖的段落编号。',
     '- 素材：优先用「可用图」清单里的文件；需要时可以联网检索公有领域或 CC 授权的图与纹理，并在 notes.md 里记下来源与许可；来路不明、版权不清的不要用。',
     '- 禁止：读墙钟、requestAnimationFrame、无种子 Math.random、外网 CDN/资源；所有画面状态必须是虚拟时间 t 的纯函数。',
+    '- 无人值守：不要向用户提问；需要选择时按推荐项自行决定，并把决定写进 notes.md。',
     '',
     '## 别把蓝图当施工图',
     '蓝图是承诺与下限，不是逐条要画出来的图纸。',
