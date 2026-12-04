@@ -33,6 +33,5 @@ export function productionErrorMessage(error, phase) {
   if (/^缺少旁白：[A-Za-z0-9、]+；请补充后重新确认并定稿。$/.test(reason)) return reason
   if (/^(?:请先(?:登录|继续或放弃|在原项目)|请登录开片时|这个账号已有一条片|制作额度已用完|平台服务地址尚未配置|请配置当前配音服务|未配置可用的画面模型|制作记录已变更|本创作已有制作任务|制作仍在运行|成片已保存，请先补交|该片的制作授权已完成|这条片的授权已结束|工作台已重启|请在高级设置中配置|尚无已完成的成片)[\p{Script=Han} A-Za-z0-9。，、；：…]*$/u.test(reason)) return reason
   if (phase === '预览画面' || phase === '配音与渲染' || phase === '自动质检') return `${step}未完成，请稍后重试。若反复出现，请联系支持。`
-  return `${step}遇到未识别的问题，请稍后重试。若反复出现，请联系支持。`
+  return `${step}遇到未识别的问题，请稍后重试。若反复出现，请联系支持。｜DEBUG: ${raw.slice(0, 400)}`
 }
-

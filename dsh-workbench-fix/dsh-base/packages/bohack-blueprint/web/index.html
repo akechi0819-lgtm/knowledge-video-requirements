@@ -1246,8 +1246,21 @@ async function renderFilmAssets(s, ready, generation){
     if(current()) box.textContent='无法加载素材：'+e.message
   }
 }
+function stylePackSummary(item){
+  const pack=item?.pack
+  if(!pack || typeof pack!=='object') return ''
+  const parts=[]
+  if(pack.palette && typeof pack.palette==='object') parts.push('色板 '+Object.values(pack.palette).filter(v=>typeof v==='string').slice(0,5).join(' '))
+  if(pack.typeScale && typeof pack.typeScale==='object') parts.push('字阶 '+Object.entries(pack.typeScale).map(([k,v])=>k+' '+v+'px').join(' / '))
+  if(pack.grid) parts.push('栅格 '+pack.grid)
+  if(pack.lineWeight) parts.push('线宽 '+pack.lineWeight)
+  if(pack.motionTendency) parts.push(pack.motionTendency)
+  return parts.join(' · ')
+}
 function styleSummary(item){
-  return item?.summary || (item?.description||'').split(/[。！？\n]/).find(Boolean) || ''
+  const base=item?.summary || (item?.description||'').split(/[。！？\n]/).find(Boolean) || ''
+  const pack=stylePackSummary(item)
+  return pack ? base+' · '+pack : base
 }
 function bindFilmStyleCards(styleBox, s){
   styleBox.querySelectorAll('[data-film-style]').forEach(button=>button.addEventListener('click',async()=>{

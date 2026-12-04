@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { writeFile } from 'node:fs/promises'
 import { registerSkillExecution } from './skill-process.js'
+import { trace as traceDump, traceText as traceTextDump } from './transparent-trace.js'
 
 const toolActivities = new Map([
   ['skill', '正在加载风格规范…'],
@@ -205,6 +206,17 @@ export async function runVideoAgent({ ctx, sessionId, cwd, model, provider, reas
         }
       })
     }
+    try {
+      const restrictable = (() => { try { return [...agentCtx.tools.view(undefined).restrictableNames] } catch { return [] } })()
+      traceDump('agent-surface', {
+        preset, model, provider, reasoningEffort: reasoningEffort ?? null,
+        tools: tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters })),
+        inheritedRestrictable: restrictable,
+        submitTool, budgetMs, idleMs,
+        runtimeBacked: Boolean(runtime),
+      })
+      traceTextDump('prompt.txt', prompt)
+    } catch {}
     agentCtx.on?.('agent/assistant-stream', payload => {
       const chunk = payload?.frame?.type === 'chunk' ? payload.frame.chunk : null
       const streamSessionId = payload?.sessionId ?? payload?.session?.id

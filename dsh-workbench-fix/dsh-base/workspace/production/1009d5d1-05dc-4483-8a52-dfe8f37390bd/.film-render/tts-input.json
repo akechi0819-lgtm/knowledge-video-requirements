@@ -1,0 +1,45 @@
+{
+  "blueprint_id": "v1",
+  "segments": [
+    {
+      "id": "S01",
+      "blueprintId": "B01",
+      "title": "提出问题：不是一把火烧了",
+      "narration": "一八三九年六月，虎门海滩上堆着两万多箱鸦片。很多人以为，点火烧了就完了。可现场没有火。",
+      "scenePath": "/root/kvr/dsh-workbench-fix/dsh-base/workspace/production/1009d5d1-05dc-4483-8a52-dfe8f37390bd/scenes/film.html",
+      "timeMode": "global"
+    },
+    {
+      "id": "S02",
+      "blueprintId": "B02",
+      "title": "为什么不烧：烧不干净",
+      "narration": "烧不干净。膏体会渗进土里，过后还有人把土挖出来熬。烟一飘，反倒先害了周围的人。",
+      "scenePath": "/root/kvr/dsh-workbench-fix/dsh-base/workspace/production/1009d5d1-05dc-4483-8a52-dfe8f37390bd/scenes/film.html",
+      "timeMode": "global"
+    },
+    {
+      "id": "S03",
+      "blueprintId": "B03",
+      "title": "造池：十五丈见方",
+      "narration": "办法是在海滩上挖池子。长宽各十五丈，底铺石板，四壁钉板。前面留涵洞通海，后面开水沟引水。",
+      "scenePath": "/root/kvr/dsh-workbench-fix/dsh-base/workspace/production/1009d5d1-05dc-4483-8a52-dfe8f37390bd/scenes/film.html",
+      "timeMode": "global"
+    },
+    {
+      "id": "S04",
+      "blueprintId": "B04",
+      "title": "浸化：海水、鸦片、石灰",
+      "narration": "海水先灌满池子，鸦片切成小块丢进去。等泡透了，再撒生石灰。水一下就滚起来，鸦片在里头化开。",
+      "scenePath": "/root/kvr/dsh-workbench-fix/dsh-base/workspace/production/1009d5d1-05dc-4483-8a52-dfe8f37390bd/scenes/film.html",
+      "timeMode": "global"
+    },
+    {
+      "id": "S05",
+      "blueprintId": "B05",
+      "title": "冲海与回扣",
+      "narration": "等到退潮，开闸。化开的鸦片顺着水，一股脑冲进大海。二十三天，两万多箱，就这么一池一池地没了。",
+      "scenePath": "/root/kvr/dsh-workbench-fix/dsh-base/workspace/production/1009d5d1-05dc-4483-8a52-dfe8f37390bd/scenes/film.html",
+      "timeMode": "global"
+    }
+  ]
+}

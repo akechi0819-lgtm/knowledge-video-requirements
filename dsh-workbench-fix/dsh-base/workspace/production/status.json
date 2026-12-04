@@ -1,0 +1,15 @@
+{
+  "id": "cf0f1bbc-4666-47e5-a58d-63b618dddd0b",
+  "mode": "agent",
+  "previousJobId": null,
+  "sessionId": "bohack-video-cf0f1bbc-4666-47e5-a58d-63b618dddd0b",
+  "feedback": "",
+  "status": "failed",
+  "phase": "启动视频制作 Agent",
+  "version": "v1",
+  "startedAt": "2026-12-02T14:54:45.659Z",
+  "styleId": null,
+  "styleName": null,
+  "error": "Invalid destructuring assignment target",
+  "completedAt": "2026-12-02T14:54:45.663Z"
+}

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { createRequire } from 'node:module'
 import { appendJsonl } from './skill-runtime.js'
 import { runVideoAgent } from './video-agent.js'
+import { trace as traceDump } from './transparent-trace.js'
 import { loadManagedSkillGuidance } from './managed-skill-guidance.js'
 import { defaultProcessGuidance } from './process-guidance.js'
 import { resolveProductionSkill } from './skill-packages.js'
@@ -36,6 +37,7 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
   const skillPackage = selectedPackage && await loadManagedSkillGuidance(selectedPackage)
   const jobStart = Date.now()
   await mkdir(dir, { recursive: true })
+  process.env.JIANGJIE_TRACE_DIR = path.join(dir, 'transparent')
   await writeFile(path.join(dir, 'commands.jsonl'), '', { flag: 'a', mode: 0o600 })
   // Timing records contain names, timestamps and counts, never model text or keys.
   const timing = record => appendJsonl(dir, 'timings.jsonl', record)
@@ -170,6 +172,198 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
   const plans = Object.fromEntries(beats.map(beat => [beat.id, beat]))
   const timeline = buildTimelinePayload(fps, beats)
   await writeFile(timings, JSON.stringify({ fps, beats }, null, 2))
+  if (String(process.env.JIANGJIE_LANE || '').trim().toLowerCase() === 'skill') {
+    const {
+      scaffold, shotMap: exportShotMap, render: renderSkillLane, verify: verifySkillLane,
+      typeAudit, contact: makeContact, skillLanePrompt,
+    } = await import('./skill-lane.js')
+    let skillDir = selectedPackage?.directory
+    if (skillDir && !(await fileExists(path.join(skillDir, 'template', 'project.json')))) skillDir = null
+    skillDir = skillDir || process.env.JIANGJIE_SKILL_LANE_ROOT
+    if (!skillDir) throw new Error('JIANGJIE_LANE=skill 需要一个带 template/project.json 的制作方法 Skill。')
+    const pack = production.style?.pack
+    const skillStyle = {
+      ...(production.style || {}),
+      width: style.video.width, height: style.video.height, fps,
+      palette: pack?.palette || production.style?.palette,
+      fx: production.style?.fx,
+      pack,
+      skillDir,
+    }
+    const duration = Number(production.targetDurationSeconds) > 0 ? Number(production.targetDurationSeconds) : beats.at(-1).end
+    const ffmpegBin = ffmpeg || resolveTool('ffmpeg', process.env, kit)
+    async function hostAudio() {
+      const files = []
+      for (const beat of beats) {
+        let file = null
+        for (const ext of ['mp3', 'm4a', 'wav']) {
+          const candidate = path.join(audio, beat.id + '.' + ext)
+          if (await fileExists(candidate)) { file = candidate; break }
+        }
+        if (file) files.push({ file, delay: Math.round((beat.start + (beat.audioStart || 0)) * 1000) })
+      }
+      const target = path.join(dir, 'host-audio.m4a')
+      if (!files.length) {
+        await auditedExec(ffmpegBin, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', String(duration), '-c:a', 'aac', target], { maxBuffer: 8 * 1024 * 1024 })
+        return target
+      }
+      const args = ['-y', '-v', 'error']
+      for (const file of files) args.push('-i', file.file)
+      const delays = files.map((file, index) => '[' + index + ':a]adelay=' + file.delay + '|' + file.delay + '[a' + index + ']').join(';')
+      const filter = files.length === 1
+        ? delays.replace(/\[a0\]$/, '[out]')
+        : delays + ';' + files.map((_, index) => '[a' + index + ']').join('') + 'amix=inputs=' + files.length + ':normalize=0:dropout_transition=0[out]'
+      args.push('-filter_complex', filter, '-map', '[out]', '-t', String(duration), '-c:a', 'aac', '-b:a', '192k', target)
+      await auditedExec(ffmpegBin, args, { maxBuffer: 16 * 1024 * 1024 })
+      return target
+    }
+    await onProgress?.('搭建 skill 工程')
+    const scaffolded = await measure('scaffold', () => scaffold(dir, production, skillStyle, {
+      skillDir, timings: beats, duration, assets, reset: !resume, name: production.topic, nodeModules: path.join(kit, 'node_modules'),
+    }))
+    const audioTrack = await measure('audio-mix', hostAudio)
+    const runtime = {
+      home: process.env.HOME || dir,
+      dir,
+      tmp: path.join(dir, '.tmp'),
+      catalogRoot: path.join(dir, '.dsh', 'skills'),
+      env: {
+        ...env, JIANGJIE_SKILL_DIR: skillDir,
+        NODE_PATH: [path.join(kit, 'node_modules'), process.env.NODE_PATH].filter(Boolean).join(path.delimiter),
+        ...(style.paths.edge && { VIDEO_BROWSER: style.paths.edge }),
+        ...(style.paths.playwright && { VIDEO_PLAYWRIGHT: style.paths.playwright }),
+        ...(style.paths.ffmpeg && { VIDEO_FFMPEG: style.paths.ffmpeg }),
+        ...(style.paths.ffprobe && { VIDEO_FFPROBE: style.paths.ffprobe }),
+      },
+      readRoots: [dir, skillDir, path.join(dir, '.tmp')],
+      processes: new Set(),
+    }
+    await Promise.all([mkdir(runtime.tmp, { recursive: true }), mkdir(runtime.catalogRoot, { recursive: true })])
+    const submitSkill = async () => {
+      const issues = []
+      const sceneDir = path.join(dir, 'src', 'scenes')
+      const read = async file => readFile(file, 'utf8').then(text => text.trim()).catch(error => {
+        if (error.code === 'ENOENT') return ''
+        throw error
+      })
+      if (!(await read(path.join(dir, 'storyboard.md')))) issues.push('还没有 storyboard.md，或内容为空；先定稿分镜再写代码')
+      if (!(await read(path.join(dir, 'notes.md')))) issues.push('还没有 notes.md；用一句话说明这部片子怎么动，并记录外部来源与许可')
+      let scenes = []
+      try { scenes = await readdir(sceneDir) } catch (error) { if (error.code !== 'ENOENT') throw error }
+      if (!scenes.some(name => name.endsWith('.js') && name !== 'index.js')) issues.push('src/scenes/ 还没有场景模块')
+      const index = await read(path.join(sceneDir, 'index.js'))
+      if (!/export\s+default\s*\[/.test(index)) issues.push('src/scenes/index.js 还没有注册场景')
+      const contactFile = await fileExists(path.join(dir, 'out', 'contact.png')) || await fileExists(path.join(dir, 'contact.png'))
+      if (!contactFile) issues.push('还没有 contact.png；先跑 render --contact，并真的看图')
+      const audit = await typeAudit(dir, { skillDir, min: 34 })
+      if (!audit.ok) {
+        const detail = audit.violations.slice(0, 5).map(item => item.size + 'px ' + item.file + ':' + item.line).join('、') || audit.stdout.slice(0, 300)
+        issues.push('字号低于 34px：' + detail)
+      }
+      if (issues.length) return { ok: false, message: issues.join('；') }
+      return { ok: true, message: '分镜、场景、联系表与字号检查已通过。宿主会在提交后收片、统一编码并混入宿主音轨。' }
+    }
+    const tools = [{
+      name: 'submit',
+      description: '提交本次制作：检查 storyboard.md、src/scenes、contact.png 与 34px 字号；失败会返回需要补的项。',
+      parameters: schema({}),
+      execute: submitSkill,
+    }]
+    const prompt = skillLanePrompt({
+      dir, skillDir, production, style: skillStyle, beats, duration,
+      width: style.video.width, height: style.video.height, fps,
+      project: scaffolded.project, assets: scaffolded.assets, audio: audioTrack,
+    })
+    traceDump('job-inputs', {
+      lane: 'skill', model, provider, style: production.style || null,
+      skill: production.skill ? { id: production.skill.id, kind: production.skill.kind } : null,
+      skillDir, sections: production.sections.map(s => ({ id: s.id, blueprintId: s.blueprintId, narration: s.narration })),
+      voice, fps, size: [style.video.width, style.video.height],
+    })
+    await measure('agent', () => runVideoAgent({
+      ctx, sessionId, cwd: dir, model, provider, reasoningEffort, prompt, tools,
+      onProgress, onTiming: timing, preset: 'bohack-skill-runner', runtime, submitTool: 'submit',
+      statusText: '按制作方法制作视频',
+      retryInstruction: async () => '继续本次制作：先读 .skill/SKILL.md，按流程补完 storyboard.md、src/scenes、contact.png 与 notes.md；最后跑一次 type-audit 后调用 submit。',
+    }))
+    const audit = await typeAudit(dir, { skillDir, min: 34 })
+    if (!audit.ok) {
+      const detail = audit.violations.slice(0, 5).map(item => item.size + 'px ' + item.file + ':' + item.line).join('、')
+      throw new Error('场景字号未通过 34px 检查：' + (detail || audit.stdout.slice(0, 300)))
+    }
+    const map = await exportShotMap(dir, { timings: beats, production, duration })
+    let finalPath = path.join(dir, 'out', 'final.mp4')
+    const needsRender = !(await fileExists(finalPath))
+    if (needsRender) {
+      await onProgress?.('渲染成片')
+      const rendered = await measure('render-compose', () => renderSkillLane(dir, {
+        skillDir, audio: audioTrack, fps, duration, contact: false,
+        engine: process.env.JIANGJIE_SKILL_ENGINE || undefined,
+        chunkFrames: Number(process.env.JIANGJIE_SKILL_CHUNK_FRAMES) || undefined,
+        ffmpeg: ffmpegBin,
+      }))
+      finalPath = rendered.final
+    } else {
+      // The agent may have rendered before the host track existed; re-encode
+      // from the cached frames when the delivered file has no audio stream.
+      const probe = await auditedExec(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', finalPath], { maxBuffer: 4 * 1024 * 1024 }).catch(() => null)
+      let streams = []
+      try { streams = JSON.parse(probe?.stdout || '{}').streams || [] } catch { /* treat as no audio */ }
+      const hasAudio = streams.some(stream => stream.codec_type === 'audio')
+      if (!hasAudio) {
+        await onProgress?.('混入宿主音轨')
+        const rendered = await measure('render-compose', () => renderSkillLane(dir, {
+          skillDir, audio: audioTrack, fps, duration, contact: false,
+          engine: process.env.JIANGJIE_SKILL_ENGINE || undefined,
+          chunkFrames: Number(process.env.JIANGJIE_SKILL_CHUNK_FRAMES) || undefined,
+          ffmpeg: ffmpegBin,
+        }))
+        finalPath = rendered.final
+      }
+    }
+    let contactPath = await fileExists(path.join(dir, 'out', 'contact.png')) ? path.join(dir, 'out', 'contact.png')
+      : await fileExists(path.join(dir, 'contact.png')) ? path.join(dir, 'contact.png') : null
+    if (!contactPath) {
+      await onProgress?.('生成联系表')
+      contactPath = (await measure('contact', () => makeContact(dir, {
+        skillDir, engine: process.env.JIANGJIE_SKILL_ENGINE || undefined, ffmpeg: ffmpegBin,
+      }))).contact
+    }
+    await rm(film, { recursive: true, force: true })
+    await mkdir(film, { recursive: true })
+    await copyFile(finalPath, path.join(film, 'final.mp4'))
+    if (contactPath) await copyFile(contactPath, path.join(film, 'contact.png'))
+    await copyFile(path.join(dir, 'shot-map.json'), path.join(film, 'shot-map.json'))
+    for (const name of ['storyboard.md', 'notes.md']) {
+      if (await fileExists(path.join(dir, name))) await copyFile(path.join(dir, name), path.join(film, name))
+    }
+    const mapping = {
+      final_video: 'final.mp4',
+      target_duration_sec: map.duration,
+      final_duration_sec: map.duration,
+      segments: map.shots.map(shot => ({
+        id: shot.shotId || shot.id,
+        blueprint_id: shot.id,
+        title: shot.title || shot.id,
+        narration: shot.narration || '',
+        start_sec: shot.start,
+        end_sec: shot.end,
+        duration_sec: shot.end - shot.start,
+        samples: [0.25, 0.75].map(fraction => ({
+          fraction,
+          time: shot.start + (shot.end - shot.start) * fraction,
+          shotId: shot.id,
+        })),
+      })),
+    }
+    await writeFile(path.join(film, 'mapping.json'), JSON.stringify(mapping, null, 2))
+    const report = await measure('verify', () => verifySkillLane(dir, {
+      video: path.join('film', 'final.mp4'), report: path.join('film', 'verify-report.json'),
+      skillDir, ffmpeg: ffmpegBin, ffprobe, expectAudio: true,
+    }))
+    if (!report.pass) throw new Error('成片未通过 skill 校验：' + report.hardErrors.slice(0, 3).join('；'))
+    return { scenes: path.join(dir, 'src', 'scenes'), film }
+  }
   const prepared = { ...production, sections: production.sections.map(s => ({ ...s, scene: `${s.id}.html` })) }
   await writeFile(path.join(scenes, 'production.json'), JSON.stringify(prepared, null, 2))
   const pendingFilm = path.join(dir, '.film-render')
@@ -422,8 +616,15 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
   const reworkNote = !previousDir ? '' : previousHasFilm
     ? '\n本次为根据意见重新制作，可用 read_previous_film 查看上一版全片连续舞台 scenes/film.html。'
     : '\n本次为根据意见重新制作，可用 read_previous_scene 查看上一版对应段落。'
-  const prompt = `你是视频制作 Agent。制作方法 ${selectedPackage?.name || skillName} 已载入下文，不必重复调用 skill。保留方法中的讲述、设计与旁白对位标准；执行流程以本次网页制作契约为准：需求、蓝图和风格已确认，配音已生成；不重新选题、改旁白、提问或请求逐项确认，不执行本机脚本、不使用其他引擎。Skill 的历史个人偏好不代表本次用户要求。优先用 write_director_plan 落盘全局导演总谱，再用 write_film 创作全片单一连续舞台 scenes/film.html（共享同一视觉世界与常驻对象，消除跨段硬切）；仅在特殊兼容场景下回退到逐段 write_scene。主舞台 #stage 使用 window.__PLAN__.stage.width 和 height。宿主提供字幕区与所选风格声明的顶部栏／片尾；模型只在 Main Stage 内创作，保留解释内容所需的标注，避免把字幕、章节栏或出处栏再画进场景。用 data-protected-text 注册必须可读的关键文字块，确保可见时完全位于舞台内且彼此不重叠。给实际可见的镜头容器（在 film.html 中推荐直接标在 #stage 上并每帧调用 window.JJStage.syncShotId(stageEl, t)）标记 data-shot-id，值是当前时刻对应的蓝图 B 段号；标记应跟随实际画面，不能用隐藏占位元素。在连续舞台 scenes/film.html 中，window.seek(t) 接收全片全局秒数 t，宿主已自动注入 window.__TIMELINE__（含 fps、totalDuration、beats）与离线确定性动效底座 window.JJStage：请充分使用 JJStage.createCamera（对数空间虚拟摄影机，禁止给被缩放元素加 will-change）、JJStage.spring / springTrack（闭式物理弹簧）、JJStage.stagger（错峰入场）、JJStage.strokeReveal（SVG 路径生长）、JJStage.swapOpacity（交替淡入淡出避免重叠）、JJStage.beatAt / beatProgress / wordTime（按旁白词级时间锚点触发变化）与 JJStage.syncShotId。严格遵守反 PPT 与确定性红线：禁止每段清屏重画，禁止纯线性匀速位移，禁止用“静态方框 + 箭头 + 标签”敷衍旁白动词（画面必须真正演出旁白动词对应的机制变化，每段保持景别变化或微动态）；严禁引入外网 CDN，所有画面状态必须是时间 t 的纯函数，禁止 requestAnimationFrame、setTimeout、Date.now()、无种子 Math.random()（改用 JJStage.hash01）和 CSS transition/animation。演示两轮结果时，标清各自的条件和结果，切到新一轮时同步更新对应标记与结果。旁白、段落顺序、时长、总时间轴、混音与交付由宿主控制。图片通过 ../assets/文件名 或 ../现成素材/文件名引用；可用图片非空时优先复用；识别度不足、自带冲突 HUD 或无法演示动作时，按统一画风替换或重画。可用图片为空时直接用 HTML/SVG/CSS 创作画面。每个 beat 让观众看见蓝图中的具体对象发生什么变化，服从事实和已确认旁白。把出处保留在蓝图 facts 和宿主片尾，镜头内避免反复排免责声明、道德说教、逐屏学术脚注与「画面为示意」牌。准确性所需的限定照常保留。技术质检不代表已经完成事实核验或 OCR。\n完整制作方法：\n${skillPackage?.prompt || skillText}\n蓝图：${JSON.stringify(blueprint)}\n可用图片：${JSON.stringify(assets)}\n视觉风格：${JSON.stringify(production.style || null)}\n修改意见：${feedback || '无'}${reworkNote}`
-  const taskPrompt = `${prompt}${resume ? `\n${resumeInstructions(savedScenes, savedFilmAtStart, savedPlanAtStart)}` : ''}\n按蓝图与视觉规则创作连续舞台 HTML/CSS/JS。\n本次标准执行顺序：1. tts_durations 获取真实配音时长与全局时间轴 → 2. write_director_plan 制定并校验全局导演总谱（单一世界、色彩语义、2-5 个常驻对象、跨段桥接、景别曲线）→ 3. ${resume ? '检查并完善已保存的连续舞台（或补齐缺失段落）' : 'write_film 用 window.JJStage 编写全片单一连续舞台 scenes/film.html'} → 4. preview_motion 抽检关键段落动作（mode="beat"）和核心段间交界（mode="transition"），若发现硬切闪跳、动作未发生、文字重叠或构图空洞，修正 film.html 并复查受影响区域 → 5. submit 渲染、自动质检并提交。默认只审一轮；仅自动修复脚本或播放错误、硬切闪跳、动作缺失、主体缺失或严重遮挡，实际脚本错误继续修到可运行；静帧装饰与主观审美建议不拦交片、不新增用户确认。`
+  const prompt = `你是视频制作 Agent。制作方法 ${selectedPackage?.name || skillName} 已载入下文，不必重复调用 skill。保留方法中的讲述、设计与旁白对位标准；执行流程以本次网页制作契约为准：需求、蓝图和风格已确认，配音已生成；不重新选题、改旁白、提问或请求逐项确认，不执行本机脚本、不使用其他引擎。Skill 的历史个人偏好不代表本次用户要求。优先用 write_director_plan 落盘全局导演总谱，再开始创作画面（可用 write_film 写全片，也可用 write_scene 逐段）。蓝图是承诺与下限，不是施工图纸：它承诺讲什么、按什么顺序、必须出现哪些事实与素材、总时长上限；不承诺景别、版式、字号、运镜、切点、转场与节奏。它也不完整——段落是抽样、visual 是一行意向、素材可能只声明未实现、时长是估的——照字面执行只会得到一张带缺口的横截面。你的活是把它展开成片子：每条承诺落到具体镜头与秒，哪一镜、第几秒、兑现了什么；形式由你决定；不改事实、不改旁白要点、不加未经确认的素材、不超时长上限；判断某段低质或不可画时，不要擅自替换，把异议写进交付说明。画面约束：同一个二维动画场景内不做镜头切换，用运镜推进；不同场景之间用合适的转场衔接，不要直切突变。交付时要能答：每条承诺在哪一镜、第几秒兑现；哪些设计决定超出了蓝图没写的地方，为什么。主舞台 #stage 使用 window.__PLAN__.stage.width 和 height。宿主提供字幕区与所选风格声明的顶部栏／片尾；模型只在 Main Stage 内创作，保留解释内容所需的标注，避免把字幕、章节栏或出处栏再画进场景。用 data-protected-text 注册必须可读的关键文字块，确保可见时完全位于舞台内且彼此不重叠。给实际可见的镜头容器（在 film.html 中推荐直接标在 #stage 上并每帧调用 window.JJStage.syncShotId(stageEl, t)）标记 data-shot-id，值是当前时刻对应的蓝图 B 段号；标记应跟随实际画面，不能用隐藏占位元素。在连续舞台 scenes/film.html 中，window.seek(t) 接收全片全局秒数 t，宿主已自动注入 window.__TIMELINE__（含 fps、totalDuration、beats）与离线确定性动效底座 window.JJStage：请充分使用 JJStage.createCamera（对数空间虚拟摄影机，禁止给被缩放元素加 will-change）、JJStage.spring / springTrack（闭式物理弹簧）、JJStage.stagger（错峰入场）、JJStage.strokeReveal（SVG 路径生长）、JJStage.swapOpacity（交替淡入淡出避免重叠）、JJStage.beatAt / beatProgress / wordTime（按旁白词级时间锚点触发变化）与 JJStage.syncShotId。确定性红线：严禁引入外网 CDN，所有画面状态必须是时间 t 的纯函数，禁止 requestAnimationFrame、setTimeout、Date.now()、无种子 Math.random()（改用 JJStage.hash01）和 CSS transition/animation。演示两轮结果时，标清各自的条件和结果，切到新一轮时同步更新对应标记与结果。旁白、段落顺序、时长、总时间轴、混音与交付由宿主控制。图片通过 ../assets/文件名 或 ../现成素材/文件名引用；可用图片非空时优先复用；识别度不足、自带冲突 HUD 或无法演示动作时，按统一画风替换或重画。可用图片为空时直接用 HTML/SVG/CSS 创作画面。每个 beat 让观众看见蓝图中的具体对象发生什么变化，服从事实和已确认旁白。把出处保留在蓝图 facts 和宿主片尾，镜头内避免反复排免责声明、道德说教、逐屏学术脚注与「画面为示意」牌。准确性所需的限定照常保留。技术质检不代表已经完成事实核验或 OCR。\n完整制作方法：\n${skillPackage?.prompt || skillText}\n蓝图：${JSON.stringify(blueprint)}\n可用图片：${JSON.stringify(assets)}\n视觉风格：${JSON.stringify(production.style || null)}\n修改意见：${feedback || '无'}${reworkNote}`
+  const taskPrompt = `${prompt}${resume ? `\n${resumeInstructions(savedScenes, savedFilmAtStart, savedPlanAtStart)}` : ''}\n按蓝图与视觉规则创作连续舞台 HTML/CSS/JS。\n本次标准执行顺序：1. tts_durations 获取真实配音时长与全局时间轴 → 2. write_director_plan 制定并校验全局导演总谱（单一世界、色彩语义、2-5 个常驻对象、跨段桥接、景别曲线）；每条 beatDirection 的 description 里写清这一镜让观众多知道什么、跨到下一镜时什么延续，写不出的镜头删掉→ 3. ${resume ? '检查并完善已保存的连续舞台（或补齐缺失段落）' : 'write_film 用 window.JJStage 编写全片单一连续舞台 scenes/film.html'} → 4. preview_motion 抽检关键段落动作（mode="beat"）和核心段间交界（mode="transition"），若发现硬切闪跳、动作未发生、文字重叠或构图空洞，修正 film.html 并复查受影响区域 → 5. submit 渲染、自动质检并提交。默认只审一轮；仅自动修复脚本或播放错误、硬切闪跳、动作缺失、主体缺失或严重遮挡，实际脚本错误继续修到可运行；静帧装饰与主观审美建议不拦交片、不新增用户确认。`
+  traceDump('job-inputs', {
+    model, provider, style: production.style || null,
+    skill: production.skill ? { id: production.skill.id, kind: production.skill.kind } : null,
+    guidance: { name: guidance.name, chars: String(skillText || '').length },
+    assets, sections: production.sections.map(s => ({ id: s.id, blueprintId: s.blueprintId, narration: s.narration })),
+    voice, fps: style.video.fps, size: [style.video.width, style.video.height],
+  })
   await measure('agent', () => runVideoAgent({ ctx, sessionId, cwd, model, provider, reasoningEffort, prompt: taskPrompt, tools, onProgress, onTiming: timing,
     retryInstruction: async () => `${resumeInstructions(await listSavedScenes(), await hasSavedFilm(), await hasSavedDirectorPlan())} 完成尚未做的动态/衔接预览检查后调用 submit；沿用已生成的配音。`,
   }))

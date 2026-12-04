@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>虎门销烟 · 海水浸化</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#0d0c0a;}
+  #stage{position:relative;width:1280px;height:608px;overflow:hidden;background:#e7ddc6;
+    font-family:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong",serif;}
+  #world{position:absolute;left:0;top:0;width:1800px;height:950px;display:block;transform-origin:0 0;}
+  .hud{position:absolute;left:0;top:0;width:1280px;height:608px;pointer-events:none;}
+  .card{position:absolute;opacity:0;border-radius:3px;background:rgba(23,20,16,.76);
+    color:#f6efe0;padding:10px 18px;box-shadow:0 6px 20px rgba(0,0,0,.22);}
+  .card .k{display:block;font-size:27px;font-weight:700;letter-spacing:.03em;line-height:1.15;}
+  .card .s{display:block;font-size:16px;opacity:.78;margin-top:3px;letter-spacing:.06em;}
+  #tagDate{left:42px;top:28px;}
+  #tagDate .k{font-size:23px;}
+  .chips{position:absolute;left:42px;top:126px;display:flex;gap:10px;opacity:0;}
+  .chip{position:relative;padding:7px 15px;border:1.5px solid rgba(246,239,224,.5);
+    border-radius:2px;color:#f6efe0;background:rgba(23,20,16,.6);font-size:19px;letter-spacing:.04em;}
+  .chip .strike{position:absolute;left:4px;top:50%;height:2.5px;width:0;background:#e2601f;
+    transform:translateY(-1px) rotate(-2.2deg);}
+  .chip.dim{opacity:.44;}
+  .chip.glow{border-color:rgba(150,214,224,.9);background:rgba(21,54,62,.8);box-shadow:0 0 18px rgba(120,200,215,.25);}
+  #dimCard{right:40px;top:30px;}
+  #resultCard{right:40px;top:30px;}
+  #resultCard .k{font-size:24px;}
+  #resultCard .row{display:flex;gap:18px;align-items:baseline;margin-top:2px;}
+  #resultCard .num{font-size:30px;font-weight:700;color:#f3dfb6;}
+  #resultCard .lab{font-size:15px;opacity:.72;}
+</style>
+</head>
+<body>
+<div id="stage" data-shot-id="B01">
+<svg id="world" viewBox="0 0 1800 950" width="1800" height="950" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f9f2e0"/><stop offset=".5" stop-color="#f0e5cc"/><stop offset="1" stop-color="#e3d5b6"/>
+    </linearGradient>
+    <linearGradient id="sandG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e6d9bc"/><stop offset=".1" stop-color="#d2c2a0"/><stop offset=".3" stop-color="#b9a682"/><stop offset=".6" stop-color="#9e8b6b"/><stop offset="1" stop-color="#7d6f56"/>
+    </linearGradient>
+    <linearGradient id="seaG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#53a0ae"/><stop offset=".35" stop-color="#2b6b78"/><stop offset="1" stop-color="#123039"/>
+    </linearGradient>
+    <linearGradient id="waterG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fbec8"/><stop offset=".55" stop-color="#3f8595"/><stop offset="1" stop-color="#20505d"/>
+    </linearGradient>
+    <linearGradient id="mudG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8a6b3e"/><stop offset=".5" stop-color="#5e472a"/><stop offset="1" stop-color="#2d2011"/>
+    </linearGradient>
+    <pattern id="sandTex" width="64" height="44" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="10" r="1.4" fill="#8d7c5c" opacity=".34"/>
+      <circle cx="42" cy="27" r="1.2" fill="#8d7c5c" opacity=".28"/>
+      <circle cx="28" cy="35" r="1" fill="#7d6c4d" opacity=".24"/>
+      <circle cx="54" cy="8" r=".9" fill="#7d6c4d" opacity=".22"/>
+    </pattern>
+    <clipPath id="poolClip"><path id="poolClipPath" d="M400 380 L900 380 L855 640 L445 640 Z"/></clipPath>
+    <filter id="blurS" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="blurVein" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="blurM" x="-90%" y="-90%" width="280%" height="280%"><feGaussianBlur stdDeviation="18"/></filter>
+    <radialGradient id="sunGlow"><stop offset="0" stop-color="#fff8e2" stop-opacity=".9"/><stop offset="1" stop-color="#fff8e2" stop-opacity="0"/></radialGradient>
+  </defs>
+
+  <rect x="-10" y="-10" width="1820" height="400" fill="url(#skyG)"/>
+  <ellipse cx="360" cy="150" rx="300" ry="200" fill="url(#sunGlow)" opacity=".8"/>
+  <g id="clouds" opacity=".45">
+    <ellipse cx="300" cy="196" rx="150" ry="28" fill="#fefaf0"/>
+    <ellipse cx="428" cy="182" rx="104" ry="21" fill="#fefaf0"/>
+    <ellipse cx="1130" cy="164" rx="184" ry="26" fill="#fefaf0"/>
+    <ellipse cx="1300" cy="182" rx="116" ry="20" fill="#fefaf0"/>
+  </g>
+  <path d="M-10 382 L110 340 L232 362 L352 336 L468 368 L560 344 L680 372 L800 348 L924 370 L1044 342 L1164 368 L1284 344 L1404 372 L1524 348 L1640 368 L1810 344 L1810 392 L-10 392 Z" fill="#cabb9c" opacity=".82"/>
+  <path d="M-10 336 L180 326 L360 336 L540 322 L720 334 L900 322 L1080 336 L1260 324 L1440 336 L1620 324 L1810 334" fill="none" stroke="#b6a687" stroke-width="2.2" opacity=".5"/>
+
+  <rect x="-10" y="380" width="1820" height="580" fill="url(#sandG)"/>
+  <rect x="-10" y="380" width="1820" height="580" fill="url(#sandTex)"/>
+  <path d="M-10 440 Q300 432 620 444 T1260 436 T1810 446" fill="none" stroke="#c9b999" stroke-width="3" opacity=".5"/>
+  <path d="M-10 520 Q340 510 700 524 T1380 516 T1810 526" fill="none" stroke="#b7a483" stroke-width="3" opacity=".45"/>
+  <path d="M-10 604 Q360 596 720 608 T1400 600 T1810 610" fill="none" stroke="#ab9876" stroke-width="3.4" opacity=".4"/>
+  <rect x="-10" y="700" width="1820" height="260" fill="#7d7057"/>
+  <path d="M-10 700 Q210 690 430 704 T900 696 T1370 706 T1810 694 L1810 742 L-10 742 Z" fill="#6a5f49" opacity=".8"/>
+  <path d="M-10 796 Q260 784 520 798 T1040 790 T1520 802 T1810 790" fill="none" stroke="#8f8165" stroke-width="2.6" opacity=".4"/>
+  <line x1="-10" y1="380" x2="1810" y2="380" stroke="#8a7c60" stroke-width="3.5"/>
+
+  <g id="seaGrp">
+    <path d="M1352 380 L1810 380 L1810 950 L1352 950 Z" fill="url(#seaG)"/>
+    <path d="M1352 380 L1810 380 L1810 442 Q1560 468 1352 434 Z" fill="#9cd8df" opacity=".3"/>
+    <g id="seaWaves" stroke="#a9dfe6" stroke-width="2.4" fill="none" opacity=".3"></g>
+    <g id="plumeGrp" opacity="0">
+      <ellipse id="plume0" cx="1388" cy="616" rx="22" ry="18" fill="#4b3519" filter="url(#blurM)"/>
+      <ellipse id="plume1" cx="1452" cy="608" rx="18" ry="14" fill="#553d20" filter="url(#blurM)"/>
+      <ellipse id="plume2" cx="1544" cy="612" rx="16" ry="13" fill="#63492a" filter="url(#blurM)"/>
+      <ellipse id="plume3" cx="1636" cy="618" rx="14" ry="12" fill="#463a24" filter="url(#blurM)"/>
+    </g>
+  </g>
+
+  <g id="ditchGrp" opacity="0">
+    <path d="M50 364 L404 364 L404 416 L50 416 Z" fill="#736345"/>
+    <path d="M50 364 L404 364 L404 416 L50 416 Z" fill="none" stroke="#4a3d2a" stroke-width="3.5"/>
+    <path d="M58 396 L400 396" stroke="#4f9db0" stroke-width="17" fill="none" stroke-linecap="round" id="ditchWater"/>
+    <path d="M58 392 L400 392" stroke="#a9e2ee" stroke-width="5" fill="none" stroke-linecap="round" id="ditchShine" opacity=".55"/>
+    <path d="M58 402 L400 402" stroke="#dff9ff" stroke-width="2.6" fill="none" stroke-linecap="round" id="ditchFlow" opacity=".8" stroke-dasharray="16 26"/>
+  </g>
+
+  <g id="pool3" opacity="0">
+    <path d="M40 380 L330 380 L290 640 L80 640 Z" fill="#4e4433"/>
+    <path d="M80 640 L290 640" stroke="#7a6f5a" stroke-width="16"/>
+    <path d="M44 382 L84 638 M326 382 L286 638" stroke="#6b5b42" stroke-width="10" opacity=".9"/>
+    <path d="M96 604 Q180 596 280 604" stroke="#3a3125" stroke-width="7" fill="none" opacity=".85"/>
+  </g>
+  <g id="pool2" opacity="0">
+    <path d="M960 380 L1250 380 L1210 640 L1000 640 Z" fill="#4e4433"/>
+    <path d="M1000 640 L1210 640" stroke="#7a6f5a" stroke-width="16"/>
+    <path d="M964 382 L1004 638 M1246 382 L1206 638" stroke="#6b5b42" stroke-width="10" opacity=".9"/>
+    <path d="M1016 604 Q1100 596 1200 604" stroke="#3a3125" stroke-width="7" fill="none" opacity=".85"/>
+  </g>
+
+  <g id="poolGrp">
+    <path id="poolHole" d="" fill="#544a39" opacity="0"/>
+    <path id="poolHoleLine" d="" fill="none" stroke="#3a3023" stroke-width="3" opacity="0"/>
+    <g clip-path="url(#poolClip)">
+      <rect id="waterClear" x="380" y="640" width="540" height="0" fill="url(#waterG)"/>
+      <rect id="waterMud" x="380" y="640" width="540" height="0" fill="url(#mudG)" opacity="0"/>
+      <g id="stones"></g>
+      <g id="boardsL"></g>
+      <g id="boardsR"></g>
+      <g id="lumps"></g>
+      <rect id="waterTint" x="380" y="640" width="540" height="0" fill="#5fa2b0" opacity="0"/>
+      <g id="limes"></g>
+      <g id="bubbles"></g>
+      <rect id="wetBase" x="380" y="596" width="540" height="44" fill="#241a10" opacity="0"/>
+    </g>
+    <g id="steam" opacity="0" filter="url(#blurS)"></g>
+    <g id="dimGrp" opacity="0">
+      <path id="dimH" d="M400 312 L900 312" stroke="#3b3122" stroke-width="3.2" fill="none"/>
+      <path id="dimHT1" d="M400 298 L400 326" stroke="#3b3122" stroke-width="3.2" fill="none" opacity="0"/>
+      <path id="dimHT2" d="M900 298 L900 326" stroke="#3b3122" stroke-width="3.2" fill="none" opacity="0"/>
+      <path id="dimV" d="M948 382 L948 638" stroke="#3b3122" stroke-width="3.2" fill="none"/>
+      <path id="dimVT1" d="M934 382 L962 382" stroke="#3b3122" stroke-width="3.2" fill="none" opacity="0"/>
+      <path id="dimVT2" d="M934 638 L962 638" stroke="#3b3122" stroke-width="3.2" fill="none" opacity="0"/>
+    </g>
+  </g>
+
+  <g id="culvertGrp" opacity="0">
+    <rect x="858" y="600" width="512" height="38" fill="#3c3328"/>
+    <rect x="858" y="600" width="512" height="38" fill="none" stroke="#6b5c46" stroke-width="3"/>
+    <rect id="culvertWater" x="860" y="605" width="0" height="28" fill="#a8854d"/>
+    <path id="culvertFlow" d="M866 619 L1364 619" stroke="#f0d9a4" stroke-width="5" fill="none" opacity="0" stroke-dasharray="30 26"/>
+    <g id="gateGrp"><rect id="gate" x="1330" y="588" width="18" height="64" fill="#8a6a44" stroke="#402c18" stroke-width="2.5" rx="2"/></g>
+  </g>
+
+  <g id="props">
+    <g transform="translate(180,470)">
+      <ellipse cx="0" cy="0" rx="42" ry="13" fill="none" stroke="#9a7c52" stroke-width="6"/>
+      <ellipse cx="4" cy="2" rx="28" ry="8" fill="none" stroke="#8a6d46" stroke-width="5"/>
+    </g>
+    <g transform="translate(300,512)">
+      <rect x="0" y="0" width="120" height="13" rx="2" fill="#9a7b52" transform="rotate(-3)"/>
+      <rect x="6" y="16" width="104" height="11" rx="2" fill="#8a6d46" transform="rotate(2)"/>
+    </g>
+    <g transform="translate(1180,452)">
+      <path d="M-30 0 L30 0 L22 44 L-22 44 Z" fill="#a98a5f" stroke="#6d5433" stroke-width="2.5"/>
+      <path d="M-30 0 L30 0" stroke="#6d5433" stroke-width="4"/>
+    </g>
+    <g transform="translate(1272,486)">
+      <rect x="-24" y="-34" width="48" height="34" rx="6" fill="#9b7b52" stroke="#5f482c" stroke-width="2.5"/>
+      <line x1="-24" y1="-20" x2="24" y2="-20" stroke="#5f482c" stroke-width="2.2"/>
+      <line x1="-24" y1="-7" x2="24" y2="-7" stroke="#5f482c" stroke-width="2.2"/>
+    </g>
+  </g>
+
+  <g id="farChests"></g>
+  <g id="chestLayer"></g>
+
+  <g id="fireGhost" opacity="0">
+    <ellipse cx="0" cy="0" rx="76" ry="88" fill="#f0a54a" opacity=".28" filter="url(#blurM)"/>
+    <path d="M0 10 C-30 -18 -18 -46 0 -76 C14 -50 31 -24 0 10 Z" fill="#e2601f" opacity=".92"/>
+    <path d="M0 7 C-15 -15 -8 -34 0 -52 C9 -34 17 -17 0 7 Z" fill="#f6c25a"/>
+    <path d="M0 5 C-7 -8 -4 -18 0 -26 C4 -18 8 -8 0 5 Z" fill="#fff1c0"/>
+  </g>
+
+  <g id="burnLayer" opacity="0">
+    <g id="scorchChest">
+      <rect x="0" y="0" width="74" height="54" rx="2" fill="#251d16"/>
+      <rect x="0" y="0" width="74" height="16" fill="#3d3024"/>
+      <rect x="5" y="18" width="64" height="32" fill="#150f0a" opacity=".85"/>
+      <path d="M6 4 L68 48 M68 4 L6 48" stroke="#584430" stroke-width="2.6" opacity=".7"/>
+      <path d="M-4 54 L78 54" stroke="#2b1d11" stroke-width="8" opacity=".8"/>
+    </g>
+    <g id="drips">
+      <rect id="dripA" x="1006" y="380" width="12" height="0" fill="#2b1d11" rx="6"/>
+      <rect id="dripB" x="1040" y="380" width="9" height="0" fill="#2b1d11" rx="4"/>
+      <rect id="dripC" x="1068" y="380" width="8" height="0" fill="#2b1d11" rx="4"/>
+    </g>
+    <g id="veins" filter="url(#blurVein)">
+      <ellipse id="veinA" cx="1022" cy="424" rx="0" ry="0" fill="#2b1d11" opacity=".92"/>
+      <ellipse id="veinB" cx="1072" cy="452" rx="0" ry="0" fill="#2b1d11" opacity=".8"/>
+      <ellipse id="veinC" cx="990" cy="462" rx="0" ry="0" fill="#2b1d11" opacity=".68"/>
+    </g>
+    <g id="scoopGrp">
+      <g id="soilClod">
+        <path d="M-32 0 L32 -7 L40 15 L-2 26 L-34 17 Z" fill="#a5926f" stroke="#6d5c42" stroke-width="2"/>
+        <path d="M-15 2 L17 -1 L23 13 L-9 18 Z" fill="#2b1d11" opacity=".88"/>
+      </g>
+      <g id="scoop">
+        <rect x="-4" y="-104" width="9" height="106" rx="3" fill="#7d5f3e"/>
+        <rect x="-7" y="-106" width="15" height="11" rx="3" fill="#5d452c"/>
+        <path d="M-21 -2 L21 -2 L16 28 L-16 28 Z" fill="#a2a9ac" stroke="#4d5254" stroke-width="2.4"/>
+        <path d="M-21 -2 L21 -2 L19 7 L-19 7 Z" fill="#c2c8ca"/>
+      </g>
+    </g>
+    <g id="potGrp">
+      <path d="M-30 -8 C-36 -42 -20 -54 0 -54 C20 -54 36 -42 30 -8 Z" fill="#6d5842" stroke="#382a1d" stroke-width="3"/>
+      <ellipse cx="0" cy="-54" rx="30" ry="9" fill="#8d7458" stroke="#382a1d" stroke-width="2.5"/>
+      <ellipse cx="0" cy="-55" rx="22" ry="6" fill="#241a10"/>
+    </g>
+    <g id="potFire">
+      <path id="flame1" d="M0 0 C-16 -15 -9 -31 0 -44 C9 -29 17 -15 0 0 Z" fill="#e2601f" opacity=".92"/>
+      <path id="flame2" d="M0 0 C-9 -10 -5 -20 0 -29 C5 -19 10 -10 0 0 Z" fill="#f8c85c"/>
+    </g>
+    <g id="crowd">
+      <g class="person" id="p1" transform="translate(820,380)">
+        <ellipse cx="0" cy="2" rx="17" ry="4.5" fill="#7d6d50" opacity=".55"/>
+        <path d="M-11 -46 C-11 -54 -5 -58 0 -58 C5 -58 11 -54 11 -46 Z" fill="#221d18"/>
+        <path d="M-15 -62 L15 -62 L12 -66 L-12 -66 Z" fill="#221d18"/>
+        <path d="M-10 -46 L10 -46 L13 -8 L8 -8 L5 -24 L3 0 L-3 0 L-5 -24 L-8 -8 L-13 -8 Z" fill="#221d18"/>
+        <path d="M-10 -42 L-19 -30" stroke="#221d18" stroke-width="5" stroke-linecap="round"/>
+      </g>
+      <g class="person" id="p2" transform="translate(870,380)">
+        <ellipse cx="0" cy="2" rx="15" ry="4" fill="#7d6d50" opacity=".5"/>
+        <path d="M-10 -40 C-10 -47 -5 -51 0 -51 C5 -51 10 -47 10 -40 Z" fill="#2a241d"/>
+        <path d="M-9 -40 L9 -40 L12 -6 L7 -6 L4 -22 L2 0 L-2 0 L-4 -22 L-7 -6 L-12 -6 Z" fill="#2a241d"/>
+        <path d="M9 -36 L18 -26" stroke="#2a241d" stroke-width="4.6" stroke-linecap="round"/>
+      </g>
+      <g class="person" id="p3" transform="translate(918,380)">
+        <ellipse cx="0" cy="2" rx="16" ry="4.5" fill="#7d6d50" opacity=".55"/>
+        <path d="M-11 -48 C-11 -56 -5 -60 0 -60 C5 -60 11 -56 11 -48 Z" fill="#221d18"/>
+        <path d="M-15 -64 L15 -64 L12 -68 L-12 -68 Z" fill="#221d18"/>
+        <path d="M-10 -48 L10 -48 L13 -8 L8 -8 L5 -24 L3 0 L-3 0 L-5 -24 L-8 -8 L-13 -8 Z" fill="#221d18"/>
+        <path d="M-10 -44 L-18 -33" stroke="#221d18" stroke-width="5" stroke-linecap="round"/>
+      </g>
+    </g>
+    <g id="smokeGrp" opacity="0" filter="url(#blurS)">
+      <ellipse id="sm1" cx="1008" cy="352" rx="30" ry="23" fill="#8e8578"/>
+      <ellipse id="sm2" cx="978" cy="312" rx="36" ry="27" fill="#958c7e"/>
+      <ellipse id="sm3" cx="950" cy="284" rx="38" ry="28" fill="#8b8276"/>
+      <ellipse id="sm4" cx="936" cy="266" rx="32" ry="24" fill="#8e857a"/>
+    </g>
+  </g>
+</svg>
+
+<div class="hud">
+  <div class="card" id="tagDate" data-protected-text="1839年6月 虎门海滩">
+    <span class="k">1839 年 6 月</span><span class="s">广东 · 虎门镇口村海滩</span>
+  </div>
+  <div class="chips" id="chipRowA" data-protected-text="点火焚烧">
+    <span class="chip" id="chipBurnA">点火焚烧<span class="strike" id="strikeA"></span></span>
+  </div>
+  <div class="chips" id="chipRowB" data-protected-text="点火焚烧 已否定 海水浸泡">
+    <span class="chip dim" id="chipBurnB">点火焚烧<span class="strike" id="strikeB" style="width:100%"></span></span>
+    <span class="chip glow" id="chipSoak">海水浸泡 ＋ 生石灰</span>
+  </div>
+  <div class="card" id="dimCard" data-protected-text="长宽各十五丈">
+    <span class="k">长宽各十五丈</span><span class="s">池底铺石板 · 四壁钉板</span>
+  </div>
+  <div class="card" id="resultCard" data-protected-text="19187箱又2119袋 历时23天">
+    <span class="k">道光十九年 · 虎门销烟</span>
+    <div class="row">
+      <span class="num">19187 箱又 2119 袋</span>
+      <span class="lab">约 237 万余斤 · 历时 23 天</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var NS='http://www.w3.org/2000/svg';
+function $(id){return document.getElementById(id);}
+
+function clamp01(v){return v<0?0:(v>1?1:v);}
+function lerp(a,b,p){return a+(b-a)*p;}
+function eio(p){return p<0.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;}
+function eo(p){return 1-Math.pow(1-p,3);}
+function prog(t,a,b){return (b<=a)?(t>=b?1:0):clamp01((t-a)/(b-a));}
+function P(t,a,b){return eio(prog(t,a,b));}
+function PO(t,a,b){return eo(prog(t,a,b));}
+function springOut(p){p=clamp01(p);return 1-Math.exp(-5.5*p)*Math.cos(9*p);}
+function SP(t,a,b){return springOut(prog(t,a,b));}
+function hash01(i){var x=Math.sin(i*12.9898+78.233)*43758.5453;return x-Math.floor(x);}
+function op(v){return clamp01(v).toFixed(3);}
+
+var TL=window.__TIMELINE__||{beats:[]};
+function bstart(id,fb){
+  var arr=TL.beats||[];
+  for(var i=0;i<arr.length;i++){ if(arr[i].id===id||arr[i].beatId===('B0'+id.slice(2))) return arr[i].start; }
+  return fb;
+}
+var S1=bstart('S01',0), S2=bstart('S02',10.9333), S3=bstart('S03',20.8667), S4=bstart('S04',32.5), S5=bstart('S05',44.3333);
+var AS=((TL.beats&&TL.beats[0]&&TL.beats[0].audioStart)||0.35);
+function A(base,off){return base+AS+off;}
+
+var stage=$('stage'), world=$('world');
+var SW=1280, SH=608;
+var PLAN=window.__PLAN__;
+if(PLAN&&PLAN.stage&&PLAN.stage.width){SW=PLAN.stage.width;SH=PLAN.stage.height;}
+stage.style.width=SW+'px';stage.style.height=SH+'px';
+
+var chests=[];
+(function(){
+  var g=$('chestLayer');
+  for(var r=0;r<4;r++){
+    for(var c=0;c<5;c++){
+      var gx=document.createElementNS(NS,'g');
+      gx.innerHTML='<rect x="0" y="0" width="66" height="50" rx="2" fill="#b78c58" stroke="#6b4a2a" stroke-width="2.8"/>'+
+        '<line x1="0" y1="16" x2="66" y2="16" stroke="#6b4a2a" stroke-width="2" opacity=".6"/>'+
+        '<line x1="0" y1="35" x2="66" y2="35" stroke="#6b4a2a" stroke-width="2" opacity=".6"/>'+
+        '<line x1="33" y1="0" x2="33" y2="50" stroke="#5c3f24" stroke-width="3.4" opacity=".5"/>'+
+        '<rect x="18" y="20" width="30" height="9" rx="1" fill="#8f6a42" opacity=".55"/>';
+      gx.style.opacity='0';
+      g.appendChild(gx);
+      chests.push({el:gx,x:934+c*74,y:380-(r+1)*52,i:r*5+c});
+    }
+  }
+})();
+
+var farChests=[];
+(function(){
+  var g=$('farChests');
+  for(var r=0;r<3;r++){
+    for(var c=0;c<8;c++){
+      var gx=document.createElementNS(NS,'g');
+      gx.innerHTML='<rect x="0" y="0" width="48" height="36" rx="2" fill="#bfa077" stroke="#8a6a45" stroke-width="2"/>'+
+        '<line x1="24" y1="0" x2="24" y2="36" stroke="#8a6a45" stroke-width="2.4" opacity=".5"/>';
+      gx.style.opacity='0';
+      g.appendChild(gx);
+      farChests.push({el:gx,x:150+c*56,y:380-(r+1)*38,i:r*8+c});
+    }
+  }
+})();
+
+var stones=[], boardsL=[], boardsR=[];
+(function(){
+  var sg=$('stones');
+  for(var i=0;i<8;i++){
+    var r=document.createElementNS(NS,'rect');
+    r.setAttribute('x',445+i*51.3);r.setAttribute('y',622);r.setAttribute('width',49);r.setAttribute('height',18);
+    r.setAttribute('rx','1.5');r.setAttribute('fill','#a8a190');r.setAttribute('stroke','#5f584b');r.setAttribute('stroke-width','1.6');
+    r.style.opacity='0';
+    sg.appendChild(r);stones.push(r);
+  }
+  var bl=$('boardsL'),br=$('boardsR');
+  for(var j=0;j<6;j++){
+    var a=document.createElementNS(NS,'rect');
+    a.setAttribute('x',397+j*9);a.setAttribute('y',380);a.setAttribute('width',9);a.setAttribute('height',0);
+    a.setAttribute('fill',j%2?'#8a6540':'#795736');a.style.opacity='0';
+    bl.appendChild(a);boardsL.push(a);
+    var b=document.createElementNS(NS,'rect');
+    b.setAttribute('x',849+j*9);b.setAttribute('y',380);b.setAttribute('width',9);b.setAttribute('height',0);
+    b.setAttribute('fill',j%2?'#8a6540':'#795736');b.style.opacity='0';
+    br.appendChild(b);boardsR.push(b);
+  }
+})();
+
+var lumps=[];
+(function(){
+  var lg=$('lumps');
+  var data=[[470,436],[528,452],[586,430],[636,456],[694,438],[752,454],[806,432],[556,420],[616,414],[676,446]];
+  for(var i=0;i<data.length;i++){
+    var e=document.createElementNS(NS,'ellipse');
+    e.setAttribute('cx','0');e.setAttribute('cy','0');
+    e.setAttribute('rx',String(16+hash01(i*3.1)*10));
+    e.setAttribute('ry',String(12+hash01(i*7.7)*8));
+    e.setAttribute('fill','#3a2515');e.setAttribute('stroke','#1c1108');e.setAttribute('stroke-width','1.8');
+    e.style.opacity='0';
+    lg.appendChild(e);
+    lumps.push({el:e,x0:data[i][0],y0:data[i][1],i:i,rot:(hash01(i*11.3)-0.5)*40});
+  }
+})();
+
+var limes=[];
+(function(){
+  var lg=$('limes');
+  for(var i=0;i<40;i++){
+    var e=document.createElementNS(NS,'circle');
+    e.setAttribute('cx',String(420+hash01(i*2.7)*470));
+    e.setAttribute('cy','300');
+    e.setAttribute('r',String(3+hash01(i*5.3)*4.6));
+    e.setAttribute('fill',i%3?'#fbf8ee':'#e6e0cd');
+    e.setAttribute('stroke','#cfc8b4');e.setAttribute('stroke-width','.8');
+    e.style.opacity='0';
+    lg.appendChild(e);limes.push(e);
+  }
+})();
+
+var bubbles=[];
+(function(){
+  var bg=$('bubbles');
+  for(var i=0;i<30;i++){
+    var e=document.createElementNS(NS,'circle');
+    e.setAttribute('cx',String(420+hash01(i*4.3)*470));
+    e.setAttribute('cy','630');
+    e.setAttribute('r',String(2.6+hash01(i*9.1)*5.4));
+    e.setAttribute('fill','#eafafb');e.setAttribute('fill-opacity','.8');
+    e.setAttribute('stroke','#ffffff');e.setAttribute('stroke-width','.9');e.setAttribute('stroke-opacity','.7');
+    e.style.opacity='0';
+    bg.appendChild(e);
+    bubbles.push({el:e,i:i,x:420+hash01(i*4.3)*470,ph:hash01(i*6.7),sp:0.6+hash01(i*2.2)*0.6});
+  }
+})();
+
+var steams=[];
+(function(){
+  var sg=$('steam');
+  for(var i=0;i<10;i++){
+    var e=document.createElementNS(NS,'ellipse');
+    e.setAttribute('cx',String(450+hash01(i*3.9)*420));
+    e.setAttribute('cy','380');
+    e.setAttribute('rx',String(18+hash01(i*8.3)*20));
+    e.setAttribute('ry',String(14+hash01(i*1.7)*15));
+    e.setAttribute('fill','#fbf9f0');
+    e.style.opacity='0';
+    sg.appendChild(e);
+    steams.push({el:e,i:i,x:450+hash01(i*3.9)*420,ph:hash01(i*5.1)});
+  }
+})();
+
+(function(){
+  var wg=$('seaWaves'), d='';
+  for(var i=0;i<9;i++){
+    var y=420+i*62;
+    d+='M1358 '+y+' Q1430 '+(y-14)+' 1500 '+y+' T1640 '+y+' T1790 '+y+' ';
+  }
+  wg.innerHTML='<path d="'+d+'" />';
+})();
+
+var CAM=[];
+function camAdd(t,x,y,s){CAM.push({t:t,x:x,y:y,s:s});}
+camAdd(S1+0.0, 950,400,0.95);
+camAdd(S1+4.6, 980,392,1.06);
+camAdd(S1+7.6, 1040,352,1.34);
+camAdd(S2,     1040,400,1.50);
+camAdd(S2+1.4, 1000,440,1.58);
+camAdd(S2+5.2, 1010,436,1.56);
+camAdd(S2+7.4, 1020,420,1.52);
+camAdd(S3,     1030,400,1.44);
+camAdd(S3+2.8, 880,432,0.82);
+camAdd(S3+8.0, 900,434,0.86);
+camAdd(S4,     720,452,1.10);
+camAdd(S4+1.4, 690,456,1.18);
+camAdd(S4+7.0, 682,452,1.24);
+camAdd(S4+10.0,700,452,1.22);
+camAdd(S5,     920,462,1.20);
+camAdd(S5+2.0, 1080,470,1.14);
+camAdd(S5+5.2, 1180,486,1.08);
+camAdd(S5+7.6, 860,440,0.84);
+camAdd(S5+11.4,840,438,0.80);
+
+function camAt(t){
+  if(t<=CAM[0].t)return CAM[0];
+  for(var i=0;i<CAM.length-1;i++){
+    var a=CAM[i],b=CAM[i+1];
+    if(t>=a.t&&t<=b.t){
+      var e=eio((t-a.t)/(b.t-a.t));
+      return {x:lerp(a.x,b.x,e),y:lerp(a.y,b.y,e),s:lerp(a.s,b.s,e)};
+    }
+  }
+  return CAM[CAM.length-1];
+}
+
+function setOp(el,v){var s=op(v); if(el.__o!==s){el.style.opacity=s;el.__o=s;}}
+function setA(el,k,v){if(el.__a===undefined)el.__a={};var s=String(v);if(el.__a[k]!==s){el.setAttribute(k,s);el.__a[k]=s;}}
+function svgT(el,v){if(el.__t!==v){el.setAttribute('transform',v);el.__t=v;}}
+function cssT(el,v){if(el.__t!==v){el.style.transform=v;el.__t=v;}}
+
+var E={
+  hole:$('poolHole'),holeLine:$('poolHoleLine'),clip:$('poolClipPath'),
+  wc:$('waterClear'),wm:$('waterMud'),tint:$('waterTint'),wet:$('wetBase'),
+  steam:$('steam'),dimGrp:$('dimGrp'),
+  dimH:$('dimH'),dimHT1:$('dimHT1'),dimHT2:$('dimHT2'),
+  dimV:$('dimV'),dimVT1:$('dimVT1'),dimVT2:$('dimVT2'),
+  culvert:$('culvertGrp'),cw:$('culvertWater'),cflow:$('culvertFlow'),gate:$('gate'),
+  plume:$('plumeGrp'),pl0:$('plume0'),pl1:$('plume1'),pl2:$('plume2'),pl3:$('plume3'),
+  ditch:$('ditchGrp'),ditchW:$('ditchWater'),ditchS:$('ditchShine'),ditchF:$('ditchFlow'),
+  fire:$('fireGhost'),burn:$('burnLayer'),scorch:$('scorchChest'),
+  dripA:$('dripA'),dripB:$('dripB'),dripC:$('dripC'),
+  veinA:$('veinA'),veinB:$('veinB'),veinC:$('veinC'),
+  scoopGrp:$('scoopGrp'),scoop:$('scoop'),clod:$('soilClod'),
+  pot:$('potGrp'),flame1:$('flame1'),flame2:$('flame2'),
+  sm:$('smokeGrp'),sm1:$('sm1'),sm2:$('sm2'),sm3:$('sm3'),sm4:$('sm4'),
+  p1:$('p1'),p2:$('p2'),p3:$('p3'),
+  pool2:$('pool2'),pool3:$('pool3'),farC:$('farChests'),
+  clouds:$('clouds'),
+  tagDate:$('tagDate'),chipA:$('chipRowA'),chipB:$('chipRowB'),
+  strikeA:$('strikeA'),dimCard:$('dimCard'),resultCard:$('resultCard')
+};
+
+function shotBeat(t){
+  var arr=TL.beats||[];
+  for(var i=0;i<arr.length;i++){
+    if(t>=arr[i].start-0.0002 && t<arr[i].end-0.0002) return arr[i].beatId||('B0'+(i+1));
+  }
+  return arr.length?(arr[arr.length-1].beatId||'B05'):'B01';
+}
+
+function render(t){
+  var c=camAt(t);
+  cssT(world,'translate('+(SW/2-c.x*c.s).toFixed(2)+'px,'+(SH/2-c.y*c.s).toFixed(2)+'px) scale('+c.s.toFixed(4)+')');
+
+  setA(E.clouds,'transform','translate('+(Math.sin(t*0.11)*14).toFixed(1)+',0)');
+
+  var farOut=1-P(t,S3+0.2,S3+2.2);
+  setOp(E.farC,farOut);
+  for(var fi=0;fi<farChests.length;fi++){
+    var F=farChests[fi];
+    var pf=SP(t,S1+0.15+F.i*0.045,S1+1.0+F.i*0.045);
+    setOp(F.el,pf);
+    svgT(F.el,'translate('+F.x+','+(F.y+(1-pf)*-18).toFixed(1)+')');
+  }
+
+  for(var ci=0;ci<chests.length;ci++){
+    var o=chests[ci];
+    var pin=SP(t,S1+0.45+o.i*0.05,S1+1.35+o.i*0.05);
+    var bob=Math.sin(t*1.5+o.i*0.8)*1.1;
+    var fade=1;
+    if(t>S5+7.0){ fade=1-P(t,S5+7.2+o.i*0.045,S5+8.2+o.i*0.045); }
+    setOp(o.el,pin*fade);
+    svgT(o.el,'translate('+o.x+','+(o.y+(1-pin)*-30+bob).toFixed(2)+')');
+  }
+
+  var depth=0, holeOp=0;
+  if(t>=S3){
+    depth=260*P(t,S3+0.35,S3+2.6);
+    holeOp=P(t,S3+0.5,S3+1.7);
+  }
+  var by=380+depth;
+  var inset=depth*(45/260);
+  var pd='M400 380 L900 380 L'+(900-inset).toFixed(1)+' '+by.toFixed(1)+' L'+(400+inset).toFixed(1)+' '+by.toFixed(1)+' Z';
+  setA(E.hole,'d',pd);
+  setOp(E.hole,holeOp*0.97);
+  setA(E.holeLine,'d',pd);
+  setOp(E.holeLine,holeOp*0.85);
+  setA(E.clip,'d',pd);
+
+  var dimP=P(t,S3+2.85,S3+4.15);
+  var dimVis=dimP*(1-P(t,S3+10.4,S3+11.4));
+  setOp(E.dimGrp,dimVis);
+  setA(E.dimH,'stroke-dasharray','500');
+  setA(E.dimH,'stroke-dashoffset',(500*(1-dimP)).toFixed(1));
+  setA(E.dimV,'stroke-dasharray','256');
+  setA(E.dimV,'stroke-dashoffset',(256*(1-P(t,S3+3.15,S3+4.5))).toFixed(1));
+  setOp(E.dimHT1,dimP>0.96?1:0);
+  setOp(E.dimHT2,dimP>0.96?1:0);
+  setOp(E.dimVT1,dimP>0.96?1:0);
+  setOp(E.dimVT2,dimP>0.96?1:0);
+
+  for(var si=0;si<stones.length;si++){
+    var ps=SP(t,S3+4.35+si*0.09,S3+5.0+si*0.09);
+    setOp(stones[si],ps);
+    setA(stones[si],'y',(622+(1-ps)*-52).toFixed(1));
+  }
+
+  var bd=P(t,S3+5.45,S3+6.6);
+  for(var bi=0;bi<6;bi++){
+    var gg=clamp01(bd*1.5-bi*0.09);
+    var hh=258*eio(gg);
+    setOp(boardsL[bi],gg>0?1:0);
+    setA(boardsL[bi],'height',hh.toFixed(1));
+    setOp(boardsR[bi],gg>0?1:0);
+    setA(boardsR[bi],'height',hh.toFixed(1));
+  }
+
+  var cv=P(t,S3+6.9,S3+8.1);
+  setOp(E.culvert,cv);
+  svgT(E.culvert,'translate('+((1-cv)*-46).toFixed(1)+',0)');
+  var gateUp=P(t,S5+0.45,S5+1.9);
+  setA(E.gate,'y',(588-gateUp*72).toFixed(1));
+
+  var di=P(t,S3+8.65,S3+10.1)*(1-P(t,S5+8.4,S5+9.8)*0.75);
+  setOp(E.ditch,di);
+  setA(E.ditchF,'stroke-dashoffset',(-(t*70)%42).toFixed(1));
+  setOp(E.ditchF,di*0.75);
+
+  var fillP=0;
+  if(t>=S4){ fillP=P(t,S4+0.35,S4+1.95); }
+  var drainP=0;
+  if(t>=S5){ drainP=P(t,S5+0.75,S5+3.3); }
+  var mudP=P(t,S4+9.0,S4+11.3);
+  var level=fillP*(1-drainP);
+  var wTop=640-250*level;
+  var wH=250*level;
+  setA(E.wc,'y',wTop.toFixed(1));setA(E.wc,'height',wH.toFixed(1));
+  setA(E.wm,'y',wTop.toFixed(1));setA(E.wm,'height',wH.toFixed(1));
+  setA(E.tint,'y',wTop.toFixed(1));setA(E.tint,'height',wH.toFixed(1));
+  setOp(E.wc,level>0.01?(1-mudP*0.92):0);
+  setOp(E.wm,level>0.01?mudP*0.96:0);
+  setOp(E.tint,level>0.01?0.17:0);
+  setOp(E.wet,holeOp>0.5?drainP*0.55:0);
+
+  var lumpBase=A(S4,3.225);
+  for(var li=0;li<lumps.length;li++){
+    var L=lumps[li];
+    var delay=li*0.115;
+    var fall=SP(t,lumpBase+delay-0.35,lumpBase+delay+0.5);
+    var startY=li<3?296:236;
+    var restY=Math.max(L.y0,wTop+24);
+    var yy=lerp(startY,restY,fall);
+    var xx=li<3?lerp(624,L.x0,fall):L.x0;
+    var wob=Math.sin(t*2.2+L.i)*1.8*fall;
+    var diss=P(t,S4+9.2+L.i*0.07,S4+11.2+L.i*0.07);
+    var sc=fall*(1-diss*0.88);
+    setOp(L.el,fall>0?clamp01(1-diss*1.05+0.18):0);
+    svgT(L.el,'translate('+(xx+wob).toFixed(1)+','+yy.toFixed(1)+') rotate('+(L.rot).toFixed(1)+') scale('+Math.max(0.001,sc).toFixed(3)+')');
+  }
+
+  var limeA=A(S4,5.55), limeB=A(S4,6.9);
+  for(var qi=0;qi<limes.length;qi++){
+    var el=limes[qi];
+    var d0=hash01(qi*3.3)*1.05;
+    var fp=P(t,limeA+d0,limeA+d0+1.2);
+    var yy2=lerp(292,wTop+16,fp);
+    setA(el,'cy',yy2.toFixed(1));
+    var vis=fp>0?1:0;
+    if(t>limeB+1.3) vis=vis*(1-P(t,limeB+1.3,limeB+2.5));
+    setOp(el,vis*0.95);
+  }
+
+  var boil=Math.max(0,P(t,S4+7.15,S4+8.5)-P(t,S5+0.15,S5+1.3));
+  for(var bi2=0;bi2<bubbles.length;bi2++){
+    var B=bubbles[bi2];
+    var cyc=((t*B.sp+B.ph)%1+1)%1;
+    var yy3=636-(636-wTop)*cyc;
+    setA(B.el,'cy',yy3.toFixed(1));
+    var wob2=Math.sin(t*5+B.i)*2.4;
+    setA(B.el,'cx',(B.x+wob2).toFixed(1));
+    setOp(B.el,boil*(1-cyc*0.5));
+  }
+
+  var steamOn=Math.max(0,boil-P(t,S5+2.6,S5+4.2)*0.7);
+  setOp(E.steam,steamOn);
+  for(var sti=0;sti<steams.length;sti++){
+    var ST=steams[sti];
+    var cyc2=((t*0.38+ST.ph)%1+1)%1;
+    var yy4=wTop-14-cyc2*170;
+    setA(ST.el,'cy',yy4.toFixed(1));
+    setA(ST.el,'cx',(ST.x+Math.sin(t*0.9+ST.i)*28*cyc2).toFixed(1));
+    setOp(ST.el,steamOn*(1-cyc2)*0.85);
+  }
+
+  var flow=P(t,S5+1.6,S5+4.6);
+  setA(E.cw,'width',(504*flow).toFixed(1));
+  setOp(E.cflow,flow*0.85);
+  setA(E.cflow,'stroke-dashoffset',(-(t*150)%56).toFixed(1));
+
+  var plP=P(t,S5+3.15,S5+6.9);
+  var ripple=1+Math.sin(t*2.4)*0.03;
+  setOp(E.plume,plP);
+  setA(E.pl0,'rx',(26+80*plP).toFixed(1));setA(E.pl0,'ry',(18+40*plP).toFixed(1));
+  setA(E.pl1,'rx',(22+200*plP*ripple).toFixed(1));setA(E.pl1,'ry',(16+52*plP).toFixed(1));
+  setA(E.pl2,'rx',(18+240*plP).toFixed(1));setA(E.pl2,'ry',(14+66*plP).toFixed(1));
+  setA(E.pl3,'rx',(14+280*plP).toFixed(1));setA(E.pl3,'ry',(12+80*plP).toFixed(1));
+
+  setOp(E.pool2,P(t,S5+6.0,S5+7.8));
+  setOp(E.pool3,P(t,S5+8.2,S5+9.8));
+
+  var fIn=P(t,A(S1,6.1),A(S1,6.8));
+  var fOut=P(t,A(S1,8.2),A(S1,9.4));
+  var fk=fIn*(1-fOut*0.97);
+  setOp(E.fire,fIn*(1-fOut)*0.95);
+  svgT(E.fire,'translate(1092,'+(340+Math.sin(t*7)*6).toFixed(1)+') scale('+Math.max(0.001,fk*(1+Math.sin(t*9.3)*0.06)).toFixed(3)+')');
+
+  var burnIn=P(t,S2+0.05,S2+0.7);
+  var burnOut=P(t,S3-0.80,S3-0.05);
+  setOp(E.burn,burnIn*(1-burnOut));
+  svgT(E.scorch,'translate(1002,'+(324+Math.sin(t*1.7)*0.7).toFixed(1)+')');
+
+  setA(E.dripA,'height',(64*P(t,S2+1.55,S2+3.3)).toFixed(1));
+  setA(E.dripB,'height',(46*P(t,S2+1.75,S2+3.5)).toFixed(1));
+  setA(E.dripC,'height',(30*P(t,S2+1.95,S2+3.6)).toFixed(1));
+
+  setA(E.veinA,'rx',(70*P(t,S2+2.0,S2+4.2)).toFixed(1));setA(E.veinA,'ry',(26*P(t,S2+2.0,S2+4.2)).toFixed(1));
+  setA(E.veinB,'rx',(86*P(t,S2+2.3,S2+4.6)).toFixed(1));setA(E.veinB,'ry',(30*P(t,S2+2.3,S2+4.6)).toFixed(1));
+  setA(E.veinC,'rx',(62*P(t,S2+2.7,S2+5.0)).toFixed(1));setA(E.veinC,'ry',(24*P(t,S2+2.7,S2+5.0)).toFixed(1));
+
+  var dig=P(t,S2+3.2,S2+4.35);
+  var lift=P(t,S2+4.45,S2+5.55);
+  var scx=lerp(1560,1042,eio(dig));
+  var scy=lerp(560,428,eio(dig));
+  if(lift>0){
+    scx=lerp(1042,746,eio(lift));
+    scy=lerp(428,310,eio(lift));
+  }
+  var rot=lerp(32,-6,eio(dig))+lerp(0,-8,eio(lift));
+  svgT(E.scoopGrp,'translate('+scx.toFixed(1)+','+scy.toFixed(1)+')');
+  svgT(E.scoop,'rotate('+rot.toFixed(2)+')');
+  setOp(E.clod,P(t,S2+3.35,S2+4.3)*(1-P(t,S2+5.3,S2+5.85)));
+  svgT(E.clod,'translate(0,'+(lift>0?8:2)+') rotate('+(rot*0.3).toFixed(1)+')');
+
+  svgT(E.pot,'translate(728,372)');
+  var fl=0.88+Math.sin(t*11)*0.12+Math.sin(t*17.3)*0.06;
+  svgT(E.flame1,'translate(728,380) scale(1,'+fl.toFixed(3)+')');
+  svgT(E.flame2,'translate(728,380) scale(0.9,'+(fl*0.9).toFixed(3)+')');
+
+  var smP=P(t,S2+5.7,S2+6.5);
+  setOp(E.sm,smP);
+  var flow2=P(t,S2+5.9,S2+8.6);
+  setA(E.sm1,'cx',(1006-26*flow2).toFixed(1));setA(E.sm1,'cy',(352-32*flow2).toFixed(1));
+  setA(E.sm2,'cx',(978-40*flow2).toFixed(1));setA(E.sm2,'cy',(312-32*flow2).toFixed(1));
+  setA(E.sm3,'cx',(950-34*flow2).toFixed(1));setA(E.sm3,'cy',(284-24*flow2).toFixed(1));
+  setA(E.sm4,'cx',(936-22*flow2).toFixed(1));setA(E.sm4,'cy',(266-16*flow2).toFixed(1));
+  setOp(E.sm1,smP*0.7*(1-flow2*0.4));
+  setOp(E.sm2,smP*0.62);
+  setOp(E.sm3,smP*0.6*flow2);
+  setOp(E.sm4,smP*0.52*flow2);
+
+  var cringe=P(t,S2+7.2,S2+8.4);
+  svgT(E.p1,'translate(820,380) rotate('+(cringe*8).toFixed(2)+')');
+  svgT(E.p2,'translate(870,380) rotate('+(cringe*6).toFixed(2)+')');
+  svgT(E.p3,'translate(918,380) rotate('+(cringe*10).toFixed(2)+')');
+
+  var dOp=PO(t,S1+0.15,S1+0.85)*(1-P(t,S1+10.05,S1+10.7));
+  setOp(E.tagDate,dOp);
+  cssT(E.tagDate,'translateY('+(10*(1-PO(t,S1+0.15,S1+0.85))).toFixed(1)+'px)');
+
+  var cAIn=P(t,A(S1,6.1),A(S1,6.7));
+  var cAOut=1-P(t,S1+10.05,S1+10.7);
+  setOp(E.chipA,cAIn*cAOut);
+  cssT(E.chipA,'translateY('+(8*(1-cAIn)).toFixed(1)+'px)');
+  E.strikeA.style.width=(100*P(t,A(S1,7.0),A(S1,7.7))).toFixed(1)+'%';
+
+  var cBIn=P(t,S3+0.15,S3+0.9);
+  var cBOut=1-P(t,S3+10.9,S3+11.6);
+  setOp(E.chipB,cBIn*cBOut);
+  cssT(E.chipB,'translateY('+(8*(1-cBIn)).toFixed(1)+'px)');
+
+  var dimIn=P(t,S3+2.85,S3+3.6)*(1-P(t,S3+10.4,S3+11.3));
+  setOp(E.dimCard,dimIn);
+  cssT(E.dimCard,'translateX('+(14*(1-dimIn)).toFixed(1)+'px)');
+
+  var rIn=P(t,S5+6.05,S5+7.0);
+  setOp(E.resultCard,rIn);
+  cssT(E.resultCard,'translateY('+(12*(1-rIn)).toFixed(1)+'px)');
+
+  try{ if(window.JJStage&&window.JJStage.syncShotId) window.JJStage.syncShotId(stage,t); }catch(e){}
+  var bid=shotBeat(t);
+  if(stage.getAttribute('data-shot-id')!==bid) stage.setAttribute('data-shot-id',bid);
+}
+
+window.seek=function(t){
+  if(typeof t!=='number'||isNaN(t))t=0;
+  render(Math.max(0,t));
+};
+render(0);
+})();
+</script>
+</body>
+</html>

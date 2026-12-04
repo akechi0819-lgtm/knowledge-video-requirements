@@ -21,15 +21,41 @@ function firstSentence(text) {
   return String(text || '').replace(/\s+/g, ' ').trim().split(/[。！？\n]/).find(part => part.trim())?.trim() || ''
 }
 
+const packFields = ['palette', 'typeScale', 'grid', 'lineWeight', 'motionTendency']
+
+// Optional structured style pack. It is additive: callers that only know the
+// old description/summary fields keep working unchanged.
+function normalizePack(pack) {
+  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) return null
+  const result = {}
+  for (const key of packFields) if (pack[key] !== undefined && pack[key] !== null) result[key] = pack[key]
+  return Object.keys(result).length ? result : null
+}
+
 function decorate(item, kind) {
   const summary = item.summary || firstSentence(item.description)
   const preview = item.preview || previews[item.id] || { kind: 'poster' }
-  return { ...item, kind, summary, preview }
+  const pack = normalizePack(item.pack)
+  return { ...item, kind, summary, preview, ...(pack && { pack }) }
 }
 
 const builtins = Object.freeze([
-  { id: 'general', name: '简洁知识图解', summary: '用清晰轮廓、大块留白和少量强调色，把关系与变化一步步讲明白。', description: '使用清晰的主体轮廓、大块留白和少量强调色，用短标签说明关系，按蓝图逐步呈现变化。', source: { kind: 'builtin', label: '工作台内置' } },
-  { id: 'editorial', name: '杂志式图文', summary: '用鲜明标题、留白和图文组合组织信息，节奏沉稳，重点清晰。', description: '用鲜明标题、留白和图文组合组织信息，节奏沉稳，重点清晰。', source: { kind: 'builtin', label: '工作台内置' } },
+  { id: 'general', name: '简洁知识图解', summary: '用清晰轮廓、大块留白和少量强调色，把关系与变化一步步讲明白。', description: '使用清晰的主体轮廓、大块留白和少量强调色，用短标签说明关系，按蓝图逐步呈现变化。', source: { kind: 'builtin', label: '工作台内置' },
+    pack: {
+      palette: { bg: '#F7F4EC', dim: '#8C8273', base: '#2F2A24', accent: '#B4451F', hot: '#D9480F', text: '#1A1713' },
+      typeScale: { title: 56, body: 34, caption: 34 },
+      grid: 12,
+      lineWeight: 2,
+      motionTendency: '克制的推近与擦除，按讲解节奏停顿',
+    } },
+  { id: 'editorial', name: '杂志式图文', summary: '用鲜明标题、留白和图文组合组织信息，节奏沉稳，重点清晰。', description: '用鲜明标题、留白和图文组合组织信息，节奏沉稳，重点清晰。', source: { kind: 'builtin', label: '工作台内置' },
+    pack: {
+      palette: { bg: '#FAF8F2', dim: '#77716A', base: '#1F1D1A', accent: '#C2410C', hot: '#9A3412', text: '#141210' },
+      typeScale: { title: 64, body: 36, caption: 34 },
+      grid: 6,
+      lineWeight: 1.5,
+      motionTendency: '版块切入与图文错位，节奏偏慢',
+    } },
 ])
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url))
@@ -112,7 +138,7 @@ export function createStyles(workspace, libraryRoot = workspace, { logger, repo 
       return result
     }
     const planning = installed ? { description: bounded(installed.description, 900), ...(preset?.mode && { mode: bounded(preset.mode, 120) }) } : undefined
-    const snapshot = skill ? { id: skill.id, name: skill.name, content, description: skill.description, source: skill.source, kind: skill.kind, ...(planning && { planning }) } : null
+    const snapshot = skill ? { id: skill.id, name: skill.name, content, description: skill.description, source: skill.source, kind: skill.kind, ...(skill.pack && { pack: skill.pack }), ...(planning && { planning }) } : null
     await save(path.join(workspace, 'blueprint-skill.json'), snapshot)
     return { ok: true, skill: snapshot }
   }

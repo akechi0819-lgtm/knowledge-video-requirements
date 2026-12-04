@@ -1,0 +1,137 @@
+{
+  "audio": "/root/kvr/dsh-workbench-fix/dsh-base/workspace/production/1009d5d1-05dc-4483-8a52-dfe8f37390bd/audio-cache/S05.mp3",
+  "voice": "zh-CN-XiaoxiaoNeural",
+  "requested_voice": "zh-CN-XiaoxiaoNeural",
+  "rate": "+0%",
+  "duration": 10.704,
+  "words": [
+    {
+      "text": "等到",
+      "offset": 0.1,
+      "duration": 0.3125
+    },
+    {
+      "text": "退潮",
+      "offset": 0.425,
+      "duration": 0.5875
+    },
+    {
+      "text": "开闸",
+      "offset": 1.2,
+      "duration": 0.525
+    },
+    {
+      "text": "化开",
+      "offset": 2.2875,
+      "duration": 0.3875
+    },
+    {
+      "text": "的",
+      "offset": 2.675,
+      "duration": 0.075
+    },
+    {
+      "text": "鸦片",
+      "offset": 2.7625,
+      "duration": 0.425
+    },
+    {
+      "text": "顺着",
+      "offset": 3.2125,
+      "duration": 0.325
+    },
+    {
+      "text": "水",
+      "offset": 3.5375,
+      "duration": 0.325
+    },
+    {
+      "text": "一股脑",
+      "offset": 4.1,
+      "duration": 0.5875
+    },
+    {
+      "text": "冲进",
+      "offset": 4.7125,
+      "duration": 0.3625
+    },
+    {
+      "text": "大海",
+      "offset": 5.0875,
+      "duration": 0.5625
+    },
+    {
+      "text": "二十三",
+      "offset": 6.225,
+      "duration": 0.575
+    },
+    {
+      "text": "天",
+      "offset": 6.8,
+      "duration": 0.3125
+    },
+    {
+      "text": "两万",
+      "offset": 7.3375,
+      "duration": 0.4
+    },
+    {
+      "text": "多",
+      "offset": 7.75,
+      "duration": 0.1625
+    },
+    {
+      "text": "箱",
+      "offset": 7.9125,
+      "duration": 0.3125
+    },
+    {
+      "text": "就",
+      "offset": 8.5,
+      "duration": 0.1375
+    },
+    {
+      "text": "这么",
+      "offset": 8.65,
+      "duration": 0.225
+    },
+    {
+      "text": "一",
+      "offset": 8.9,
+      "duration": 0.1375
+    },
+    {
+      "text": "池",
+      "offset": 9.0375,
+      "duration": 0.1375
+    },
+    {
+      "text": "一",
+      "offset": 9.1875,
+      "duration": 0.1375
+    },
+    {
+      "text": "池",
+      "offset": 9.325,
+      "duration": 0.175
+    },
+    {
+      "text": "地",
+      "offset": 9.5,
+      "duration": 0.175
+    },
+    {
+      "text": "没",
+      "offset": 9.6875,
+      "duration": 0.25
+    },
+    {
+      "text": "了",
+      "offset": 9.9375,
+      "duration": 0.2
+    }
+  ],
+  "word_boundary_available": true,
+  "id": "S05",
+  "narration": "等到退潮，开闸。化开的鸦片顺着水，一股脑冲进大海。二十三天，两万多箱，就这么一池一池地没了。"
+}
