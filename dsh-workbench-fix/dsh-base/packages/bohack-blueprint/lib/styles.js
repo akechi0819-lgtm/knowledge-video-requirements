@@ -48,6 +48,14 @@ const builtins = Object.freeze([
       lineWeight: 2,
       motionTendency: '克制的推近与擦除，按讲解节奏停顿',
     } },
+  { id: 'ink-paper', name: '纸墨图版', summary: '纸底墨字、细线版心、只用朱砂做记号，像一页印出来的图版。', description: '纸底墨字、细线版心，唯一重色是朱砂，只用它做记号（火、热、定尺、印章）；线条细而少，留白多。', source: { kind: 'builtin', label: '工作台内置' },
+    pack: {
+      palette: { bg: '#F4F1EA', dim: '#9A9284', base: '#2B2B2B', accent: '#B4451F', hot: '#D9480F', text: '#16130F' },
+      typeScale: { title: 96, body: 34, caption: 34 },
+      grid: 8,
+      lineWeight: 1.25,
+      motionTendency: '画线、擦除、推近；动作贴着句子停顿，不用花哨转场',
+    } },
   { id: 'editorial', name: '杂志式图文', summary: '用鲜明标题、留白和图文组合组织信息，节奏沉稳，重点清晰。', description: '用鲜明标题、留白和图文组合组织信息，节奏沉稳，重点清晰。', source: { kind: 'builtin', label: '工作台内置' },
     pack: {
       palette: { bg: '#FAF8F2', dim: '#77716A', base: '#1F1D1A', accent: '#C2410C', hot: '#9A3412', text: '#141210' },
