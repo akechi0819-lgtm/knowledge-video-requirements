@@ -15,7 +15,9 @@ test('streaming emits progress, isolates threads, preserves JSON and reports err
           emit?.({ type: 'text', text: body.text })
           return { ok: true, reply: body.text }
         },
+        async status() { return { currentVersion: 0 } },
         async generate(body, engine, emit) {
+          assert.equal(body.requirementReviewHash, 'a'.repeat(64))
           emit?.({ type: 'status', text: '蓝图生成中' })
           return { ok: true, version: 1 }
         },
@@ -27,20 +29,23 @@ test('streaming emits progress, isolates threads, preserves JSON and reports err
   const server = http.createServer(createWebHandler(null, null, {}, threads))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${server.address().port}/bohack/api/`
-  const request = async (endpoint, id, text, stream = true) => {
-    const response = await fetch(base + endpoint + '?threadId=' + id, { method: 'POST', headers: { 'content-type': 'application/json', 'x-bohack-client': '1', origin: new URL(base).origin, ...(stream ? { accept: 'application/x-ndjson' } : {}) }, body: JSON.stringify({ text }) })
+  const request = async (endpoint, id, payload, stream = true) => {
+    const response = await fetch(base + endpoint + '?threadId=' + id, { method: 'POST', headers: { 'content-type': 'application/json', 'x-bohack-client': '1', origin: new URL(base).origin, ...(stream ? { accept: 'application/x-ndjson' } : {}) }, body: JSON.stringify(typeof payload === 'string' ? { text: payload } : payload) })
     const body = await response.text()
     return stream ? body.trim().split('\n').map(JSON.parse) : JSON.parse(body)
   }
   try {
-    const [a, b, json, generation, error] = await Promise.all([
+    const [a, b, json, generation, error, unconfirmed, freshUnconfirmed] = await Promise.all([
       request('chat', 'a', 'one'), request('chat', 'b', 'two'),
-      request('chat', 'c', 'plain', false), request('generate', 'd', ''), request('chat', 'e', 'fail'),
+      request('chat', 'c', 'plain', false), request('generate', 'd', { requirementReviewHash:'a'.repeat(64) }), request('chat', 'e', 'fail'),
+      request('generate', 'd', {}, false), request('generate', 'd', { fresh:true }, false),
     ])
     assert.deepEqual(a.map(e => e.text || e.result.reply), ['one', 'one', 'one'])
     assert.deepEqual(b.map(e => e.text || e.result.reply), ['two', 'two', 'two'])
     assert.equal(json.reply, 'plain')
     assert.deepEqual(generation.map(e => e.type), ['status', 'done'])
+    assert.equal(unconfirmed.code, 'REQUIREMENT_REVIEW_REQUIRED')
+    assert.equal(freshUnconfirmed.code, 'REQUIREMENT_REVIEW_REQUIRED')
     assert.deepEqual(error.at(-1), { type: 'error', message: 'failed' })
   } finally { await new Promise(resolve => server.close(resolve)) }
 })

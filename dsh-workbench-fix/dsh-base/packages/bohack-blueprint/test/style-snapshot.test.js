@@ -106,11 +106,14 @@ test('chat selects a blueprint skill before drafting and keeps it in the snapsho
     assert.ok(process)
     let usedSkill
     const engine = {
-      chatTurn:async () => ({reply:'开始起草', requirementMarkdown:'# 主题\n测试\n', blueprintRequested:true}),
+      chatTurn:async () => ({reply:'需求已保存', requirementMarkdown:'# 主题\n测试\n'}),
       produce:async ({skill}) => { usedSkill = skill; return {markdown,engine:'test'} },
     }
-    const result = await service.chat({text:`用 ${process.name} 技能起草蓝图`}, engine)
-    assert.equal(result.blueprintSkillSelection.id, process.id)
+    const draft = await service.chat({text:`用 ${process.name} 技能讲解这个测试主题`}, engine)
+    assert.equal(draft.blueprintSkillSelection.id, process.id)
+    assert.equal(draft.generation, null)
+    engine.chatTurn = async () => ({reply:'开始起草', blueprintRequested:true})
+    const result = await service.chat({text:'确认当前需求，请起草蓝图'}, engine)
     assert.ok(result.generation, JSON.stringify(result.generationError))
     assert.equal(usedSkill.id, process.id)
     assert.equal(usedSkill.description, process.description)

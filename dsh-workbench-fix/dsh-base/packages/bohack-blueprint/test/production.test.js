@@ -834,8 +834,8 @@ test('用户上传素材由生产流程传入视频 Agent 的可用图片清单'
     await writeFile(path.join(modules, 'pipeline.mjs'), 'export const preparedFrames = ds => ds.map(d => d * 30); export function seedTtsCache() {}')
     await writeFile(path.join(modules, 'isolated-page.mjs'), 'export function installSceneRoutes() {}')
     await writeFile(path.join(modules, 'tts_driver.py'), `const fs = require('node:fs'); const input = JSON.parse(fs.readFileSync(process.argv[2])); fs.writeFileSync(process.argv[7], JSON.stringify({segments:input.segments.map(s => ({id:s.id,duration:1}))}));`)
-    let prompt, sessions = []
-    const ctx = { agentPresets:{ mount:async () => {} }, agents:{ create:async ({ setup, sessionId }) => {
+    let prompt, sessions = [], sentImages = []
+    const ctx = { attachments:{ saveImages:async images => { sentImages.push(...images); return images.map((_, i) => ({id:`image-${i}`})) } }, agentPresets:{ mount:async () => {} }, agents:{ create:async ({ setup, sessionId }) => {
       sessions.push(sessionId)
       await setup({ tools:{register(){}, guard(){}, view:() => ({restrictableNames:[]}), restrict(){}}, on(){} })
       return { agent:{ followup:async message => { prompt = message.content[0].text; throw new Error('测试停止制作') }, cancel(){} } }
@@ -868,6 +868,7 @@ test('用户上传素材由生产流程传入视频 Agent 的可用图片清单'
     assert.ok(manifest.assets.includes(bound))
     assert.ok(manifest.assets.includes('现成素材/人物.png'))
     assert.ok(prompt.includes('可用图片：' + JSON.stringify(manifest.assets)))
+    assert.ok(sentImages.some(item => item.data.equals(image) && item.mediaType === 'image/png'))
     assert.equal(generatedCalls, 0)
     assert.equal(sessions.length, 1)
     assert.match(sessions[0], /^bohack-video-/)
@@ -984,4 +985,46 @@ test('继续制作不能把旧 Skill 的无映射成片标为已完成', async (
     await assert.rejects(production.start({ jobId }), /配置当前配音服务/)
     assert.equal((await production.status()).status, 'interrupted')
   } finally { await rm(root, { recursive:true, force:true }) }
+})
+
+test('Skill 通道恢复重新校验成片并保留详情段落映射', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'skill-lane-resume-'))
+  const oldFfmpeg = process.env.VIDEO_FFMPEG, oldFfprobe = process.env.VIDEO_FFPROBE
+  try {
+    const jobId = '20b68593-1111-4222-8333-3e253f4d1c12'
+    const job = path.join(root, 'production', jobId), film = path.join(job, 'film')
+    const kit = path.join(root, 'kit'), scripts = path.join(kit, 'WORK/modules/video')
+    await Promise.all([film, scripts, path.join(job, 'src/scenes')].map(dir => mkdir(dir, { recursive: true })))
+    const ffmpeg = path.join(root, 'ffmpeg'), ffprobe = path.join(root, 'ffprobe')
+    await writeFile(ffmpeg, `#!${process.execPath}\nconst fs=require('fs');const p=process.argv.at(-1);if(p.endsWith('.png'))fs.writeFileSync(p,'frame')\n`, { mode: 0o755 })
+    await writeFile(ffprobe, `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({format:{duration:'1'},streams:[{codec_type:'video'},{codec_type:'audio'}]}))\n`, { mode: 0o755 })
+    process.env.VIDEO_FFMPEG = ffmpeg; process.env.VIDEO_FFPROBE = ffprobe
+    await writeFile(path.join(scripts, 'verify.mjs'), "throw Error('旧校验器不能处理 Skill 成片')")
+    await writeFile(path.join(root, 'production/status.json'), JSON.stringify({ id: jobId, mode: 'agent', status: 'interrupted', version: 'v1' }))
+    await writeFile(path.join(job, 'production.json'), JSON.stringify({ version: 'v1', sections: [{ id:'S01', blueprintId:'B01', narration:'旁白' }] }))
+    const untrustedSkill = path.join(root, 'untrusted')
+    await mkdir(path.join(untrustedSkill, 'scripts'), { recursive:true })
+    await writeFile(path.join(untrustedSkill, 'scripts/type-audit.mjs'), `import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(path.join(root, 'executed'))}, 'unsafe')`)
+    await writeFile(path.join(job, '.skill-lane.json'), JSON.stringify({ lane:'skill', skillDir:untrustedSkill }))
+    await writeFile(path.join(job, 'shot-map.json'), JSON.stringify({ duration:1, shots:[{id:'B01', shotId:'S01', start:0, end:1}] }))
+    await writeFile(path.join(film, 'final.mp4'), 'fixture')
+    await writeFile(path.join(film, 'mapping.json'), JSON.stringify({ final_duration_sec:1, segments:[{id:'S01',blueprint_id:'B01',start_sec:0,end_sec:1,duration_sec:1}] }))
+    const production = createProduction(root, { videoKitDir:kit })
+    const state = await production.start({ jobId })
+    assert.equal(state.status, 'completed')
+    const detail = await production.status()
+    assert.deepEqual(detail.verify.segments, [{ id:'S01', issues:[] }])
+    assert.equal(detail.mapping.segments[0].id, 'S01')
+    assert.equal(detail.mapping.segments[0].blueprintId, 'B01')
+    const report = JSON.parse(await readFile(path.join(film, 'verify-report.json'), 'utf8'))
+    await assert.rejects(access(path.join(root, 'executed')), { code:'ENOENT' })
+    assert.equal(report.lane, 'skill')
+    assert.equal(report.shots[0].id, 'B01')
+    assert.equal(report.segments[0].id, 'S01')
+    assert.equal(report.segments[0].beatId, 'B01')
+  } finally {
+    if (oldFfmpeg === undefined) delete process.env.VIDEO_FFMPEG; else process.env.VIDEO_FFMPEG = oldFfmpeg
+    if (oldFfprobe === undefined) delete process.env.VIDEO_FFPROBE; else process.env.VIDEO_FFPROBE = oldFfprobe
+    await rm(root, { recursive:true, force:true })
+  }
 })

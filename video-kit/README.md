@@ -185,3 +185,9 @@ Windows 的默认成片目录在 `%APPDATA%\Jiangjie\videos`。使用 `JIANGJIE_
 宿主将局部 HTML 放进与宿主页面隔离的主舞台，画面尺寸由 `window.__PLAN__.stage` 提供。任何超出主舞台的像素（包括固定定位元素）都被裁切。Agent 给必须可读的文本节点标记 `data-protected-text`；预览与逐帧渲染检查登记文字的边界和重叠，以及宿主槽位边界。字幕优先使用配音后端的词边界；没有可用边界时，分页时间按实测旁白区间估算。
 
 Skill 可在自身目录的 `jiangjie.stage.json` 声明 `{ "topBar": true, "tailCard": true }`，预设可在 `讲界.manifest.json` 的 `stage` 字段覆盖。默认关闭顶栏，有明确出处时在旁白结束后静默呈现出处；配置 `tailCard: false` 可以关闭片尾，出处仍留在蓝图对应的关键事实。
+
+### 可选的分镜工程模式
+
+设置 `JIANGJIE_LANE=skill` 后，视频 Agent 会在任务目录中创建分镜工程，逐镜编写场景，生成联系表，按帧分块渲染并检查成片。默认继续使用原有视频 Agent 流程。
+
+这个模式需要另行提供包含 `SKILL.md`、`template/project.json` 和 `scripts/render.mjs` 的制作包。优先使用当前所选的兼容制作包，也可用 `JIANGJIE_SKILL_LANE_ROOT` 指向本机已安装的可信目录。可通过 `JIANGJIE_SKILL_ENGINE` 选择 `node` 或 `chrome`，通过 `JIANGJIE_SKILL_CHUNK_FRAMES` 设置每块帧数（默认 450）。

@@ -302,6 +302,7 @@
       <div class="pane on" id="pane-req">
         <div class="skill-choice studio-skill" id="blueprintSkillGallery"><label for="studioSkill">制作风格 / Skill</label><select id="studioSkill" disabled></select><span id="studioSkillSummary"></span></div>
         <div class="doc" id="reqDoc"><div class="empty">需求单为空。在左侧写下第一句话，助手会开始整理。</div></div>
+        <button class="primary" id="btnGenerate" hidden>确认需求并起草蓝图</button>
 
       </div>
       <!-- 资产 -->
@@ -655,7 +656,7 @@ $('#entryForm').onsubmit=async e=>{
     for(const item of entryFiles){
       if(item.saved) continue
       $('#entrySend .button-label').textContent='上传资料中…'
-      await sendFile(item.file,draftThread,item.side); item.saved=true;drawEntryFiles()
+      await sendFile(item.file,draftThread,item.side,undefined,true); item.saved=true;drawEntryFiles()
     }
     await api('/bohack/api/blueprint-skill',{id:$('#entrySkill').value || null},draftThread)
     await selectThread(draftThread)
@@ -794,12 +795,12 @@ function bindDrop(zone, receive){
     e.preventDefault();zone.classList.remove('hover');receive([...e.dataTransfer.files])
   })
 }
-async function sendFile(file,threadId,side,declarationId){
+async function sendFile(file,threadId,side,declarationId,conversation){
   validateFile(file)
   const bytes=new Uint8Array(await file.arrayBuffer())
   let binary=''
   for(let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000))
-  return api('/bohack/api/upload',{name:file.name,dataBase64:btoa(binary),side,declarationId},threadId)
+  return api('/bohack/api/upload',{name:file.name,dataBase64:btoa(binary),side,declarationId,conversation},threadId)
 }
 async function uploadToStudio(files){
   if(state.busy || !files.length) return
@@ -808,7 +809,7 @@ async function uploadToStudio(files){
   try{
     for(const file of files){
       chatMsg('正在上传「'+esc(file.name)+'」…')
-      try{ await sendFile(file,threadId,$('#studioUploadSide').value); messages.push('已上传「'+file.name+'」') }
+      try{ await sendFile(file,threadId,$('#studioUploadSide').value,undefined,true); messages.push('已上传「'+file.name+'」') }
       catch(e){ messages.push('「'+file.name+'」上传失败：'+e.message) }
     }
     chatMsg(esc(messages.join('；')),messages.some(m=>m.includes('上传失败'))?'warnbox':'okbox')
@@ -901,7 +902,10 @@ async function loadAssets(){
 }
 
 /* ── 需求单 ── */
-function renderRequirement(raw){
+function renderRequirement(raw, reviewHash){
+  const confirm=$('#btnGenerate')
+  confirm.hidden=!reviewHash || !!state.status?.currentVersion
+  confirm.onclick=()=>doGenerate(reviewHash)
   const box=$('#reqDoc')
   if(!raw||!raw.trim()){ box.innerHTML='<div class="empty">需求单为空。在左侧写下第一句话，助手会开始整理。</div>'; return }
   const out=[]
@@ -949,9 +953,8 @@ function renderBlueprint(){
   renderFrames()
   if(!s?.sections?.length){
     prev.style.display=''; man.style.display='none'
-    prev.innerHTML=`<div class="empty">还没有蓝图。在对话里说「开蓝图」，或点下面按钮。<br><br><button class="primary" id="btnGenerate">起草蓝图</button></div>`
+    prev.innerHTML=`<div class="empty">请先在需求页查看并确认需求单。</div>`
     man.innerHTML=''; $('#bpMeta').innerHTML='<span class="badge">蓝图 · 未生成</span>'
-    const g=$('#btnGenerate'); if(g) g.addEventListener('click',doGenerate)
     return
   }
   $('#bpMeta').innerHTML=`<span class="badge on">蓝图 v${s.currentVersion} · ${s.sections.length} 段</span>
@@ -1054,12 +1057,12 @@ async function doNote(){
   }catch(e){ log('留言失败：'+e.message,'e'); chatMsg(esc(e.message),'errbox') }
   finally{ busy(false) }
 }
-async function doGenerate(){
+async function doGenerate(requirementReviewHash){
   if(state.busy) return
   const progress=progressNotes(); state.streamingChat=true
   busy(true,'正在起草蓝图')
   try{
-    const r=await streamApi('/bohack/api/generate',{engine:'agent'},progress)
+    const r=await streamApi('/bohack/api/generate',{engine:'agent',requirementReviewHash},progress)
     log(`v${r.version} 起草完成 · ${r.engineLabel} · 校验${r.validation.ok?'通过':'未通过'}`,'s')
     chatMsg(`蓝图 v${r.version} 已起草，共 ${r.sections.length} 段。`); chooseTab('bp')
   }catch(e){ log('起草失败：'+e.message,'e'); chatMsg(esc(e.message),'errbox') }
@@ -1112,7 +1115,7 @@ async function refresh(){
     if(!state.busy){
       const prod=s.production
       const fin=s.hasDelivery
-      badge.textContent=prod?.status==='running'?(prod.phase||'正在制作'):fin?'已定稿':(s.currentVersion?`蓝图 v${s.currentVersion}`:'整理需求中')
+      badge.textContent=prod?.status==='running'?(prod.phase||'正在制作'):fin?'已定稿':(s.currentVersion?`蓝图 v${s.currentVersion}`:s.hasRequirement&&!s.requirementDirty?'需求待确认':'整理需求中')
       badge.style.borderColor=prod?.status==='running'?'var(--warn)':fin?'var(--success)':''
       badge.style.color=prod?.status==='running'?'var(--warn)':fin?'var(--success)':''
     }
@@ -1126,7 +1129,7 @@ async function refresh(){
     renderFilm(s)
     renderValidation(s.validation)
     const req=await api('/bohack/api/requirement')
-    if(id===state.threadId) renderRequirement(req.raw)
+    if(id===state.threadId) renderRequirement(req.raw, req.reviewHash)
   }catch(e){ console.warn('状态读取失败：',e.message) }
   finally{ scheduleRefresh() }
 }

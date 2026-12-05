@@ -44,12 +44,12 @@ test('personal library is shared but choices are isolated per creative thread', 
   } finally { await rm(root, { recursive:true, force:true }) }
 })
 
-test('九个正式入口分别加载七个上游制作包和两个内置风格', async () => {
+test('十个正式入口分别加载七个上游制作包和三个内置风格', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'styles-builtins-'))
   try {
     const service = createStyles(root), list = (await service.list()).styles
-    assert.equal(list.filter(s => ['builtin','preset'].includes(s.kind)).length, 9)
-    assert.deepEqual(list.filter(s => s.kind === 'builtin').map(s => s.id).sort(), ['editorial', 'general'])
+    assert.equal(list.filter(s => ['builtin','preset'].includes(s.kind)).length, 10)
+    assert.deepEqual(list.filter(s => s.kind === 'builtin').map(s => s.id).sort(), ['editorial', 'general', 'ink-paper'])
     for (const id of ['andy-pixel-quest','heychengc-concrete','huashu-vox','huashu-whiteboard','swiss-kinetic','vibe-night','vibe-fable']) {
       const item = list.find(s => s.id === id)
       assert.equal(item?.skillPackage, true)

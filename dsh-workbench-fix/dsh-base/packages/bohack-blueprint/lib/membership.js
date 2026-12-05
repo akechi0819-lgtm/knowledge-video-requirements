@@ -320,6 +320,15 @@ export function createMembership(ctx, root, options = {}) {
           method: 'POST', headers: { 'content-type': 'application/json', ...(model.apiKey && { authorization: 'Bearer ' + model.apiKey }) },
           body: JSON.stringify({ ...body, model: model.model }), redirect: 'error', signal: request.signal,
         }).catch(error => { throw atTransportStage(auth ? '会员模型代理请求' : '自配模型请求', error) })
+        if ([400, 415, 422].includes(response.status) && [body.input, body.messages].find(Array.isArray)?.some(message =>
+          Array.isArray(message?.content) && message.content.some(item => item?.type === 'input_image' || item?.type === 'image_url'))) {
+          const data = await response.clone().json().catch(() => null)
+          const detail = [data?.error?.code, data?.error?.message].filter(Boolean).join(' ')
+          if (/(?:unsupported|not supported|does not support|not accept|text.only|不支持|仅支持文本)/i.test(detail)
+              && /image|vision|multimodal|图片|图像|视觉|多模态/i.test(detail)) {
+            binding.error = Object.assign(new Error('当前模型拒绝图片输入。请切换支持图片的模型，或补充图片中的关键信息。'), { code: 'MODEL_IMAGE_UNSUPPORTED', status: response.status })
+          }
+        }
         if (response.status === 402) {
           const data = await response.clone().json().catch(() => null)
           if ((data?.error?.code || data?.error || data?.code) === 'quota_circuit_broken') {

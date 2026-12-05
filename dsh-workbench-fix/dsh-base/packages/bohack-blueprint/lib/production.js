@@ -294,16 +294,13 @@ export function createProduction(workspace, config = {}) {
       await mkdir(path.join(dir, 'assets'), { recursive: true })
       await copyFile(source, path.join(dir, image))
       for (const section of production.sections.filter(s => declaration.sections.includes(s.blueprintId))) {
-        ;(section.assets ||= []).push({ id: declaration.id, name: declaration.name, type: declaration.type, image })
+        ;(section.assets ||= []).push({ id: declaration.id, name: declaration.name, type: declaration.type, image, originalUpload: true })
       }
     }
   }
   /**
-   * 随行搬运层：凡「素材分身」且 vetted 的素材全部随片搬进视频工作区的
-   * 「现成素材/」文件夹，备注随行（素材清单.md：文件名→备注，身份说明而非
-   * 使用边界——用谁、用多少、怎么用由视频侧按画面需要自主决定）。漏斗在
-   * 备注审核层收口，不在蓝图指认层。旧条目（无 side 的 image）按素材语义兼容。
-   * 失败不阻断成片：搬运是增强，不是闸门。
+   * 将已审核的制作素材和用途备注复制到视频工作区，保留创作者上传的原文件。
+   * 旧条目（无 side 的 image）沿用制作素材用途。
    */
   async function bindReadyAssets(dir) {
     let raw
@@ -314,12 +311,12 @@ export function createProduction(workspace, config = {}) {
     if (!assets.length) return
     const sourceRoot = await realpath(path.join(workspace, 'sources'))
     await mkdir(path.join(dir, '现成素材'), { recursive: true })
-    const manifest = ['## 现成素材清单', '', '这是素材身份说明，不是使用边界——用谁、用多少、怎么用，按画面需要自主决定。蓝图正文里如有提及，意图以蓝图为准。', '']
+    const manifest = ['## 现成素材清单', '', '这是用户指定用于制作的素材及备注。按蓝图和备注使用；不得擅自替换已确认的原图内容。', '']
     const used = new Set()
     for (const asset of assets) {
       try {
         const source = await realpath(path.join(workspace, asset.path))
-        if (path.dirname(source) !== sourceRoot) continue
+        if (path.dirname(source) !== sourceRoot) throw new Error('路径不在本创作上传目录')
         let target = asset.name
         if (used.has(target)) {
           const ext = path.extname(target), base = path.basename(target, ext)
@@ -331,7 +328,7 @@ export function createProduction(workspace, config = {}) {
         await copyFile(source, path.join(dir, '现成素材', target))
         manifest.push(`- 《${target}》${asset.note || '（无备注）'}`)
       } catch (e) {
-        console.error(`[bohack/production] 素材《${asset.name}》随行搬运失败，已跳过：${String(e?.message || e)}`)
+        throw new Error(`素材《${asset.name}》读取失败，制作已暂停：${String(e?.message || e)}`)
       }
     }
     if (used.size) await writeFile(path.join(dir, '现成素材', '素材清单.md'), manifest.join('\n') + '\n', 'utf8')
@@ -374,6 +371,18 @@ export function createProduction(workspace, config = {}) {
     if (!await exists(path.join(film, 'final.mp4'))) return false
     if (mode === 'agent') {
       const dir = path.dirname(film), timings = path.join(dir, 'timings.json')
+      if (await exists(path.join(dir, '.skill-lane.json'))) {
+        if (!await exists(mapping) || !await exists(path.join(dir, 'shot-map.json'))) return false
+        const { verify } = await import('./skill-lane.js')
+        const system = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+          /^(?:path|systemroot|systemdrive|windir|comspec|programfiles(?:\(x86\))?|programdata|lang|lc_ctype|lc_all|ssl_cert_file|ssl_cert_dir|jiangjie_app_root)$/i.test(key)))
+        const env = { ...childEnvironment(system), HOME: path.join(dir, '.home'), TMPDIR: path.join(dir, '.tmp') }
+        const report = await verify(dir, {
+          env, localTypeAudit: true, video: path.join('film', 'final.mp4'), report: path.join('film', 'verify-report.json'),
+          ffmpeg: resolveTool('ffmpeg', process.env, kit), ffprobe: resolveTool('ffprobe', process.env, kit), expectAudio: true,
+        })
+        return report.pass === true && !report.hardErrors.length
+      }
       if (!await exists(timings)) return false
       try { await run(dir, 'WORK/modules/video/verify.mjs', [mapping, timings]) }
       catch (error) { if (error.code === 1) return false; throw error }
