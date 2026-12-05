@@ -1,10 +1,10 @@
-import { isIP } from 'node:net';
 import { passStatus } from './monthly.mjs';
-import { createEpayPayment, epayCashierUrl, queryEpayOrder, verifyEpaySign } from './epay.mjs';
-import { claimOrderPoll, createPaymentOrder, fulfillPaymentOrder, getPaymentOrder, setPaymentDetails } from './payment-orders.mjs';
+import { alipayPagePayForm, queryAlipayOrder, verifyAlipayNotify } from './alipay.mjs';
+import { claimOrderPoll, createPaymentOrder, fulfillPaymentOrder, getPaymentOrder } from './payment-orders.mjs';
 
-const notifyPath = '/api/payments/epay/notify';
+const notifyPath = '/api/payments/alipay/notify';
 const orderPath = /^\/api\/orders\/([0-9a-f-]{36})$/;
+const checkoutPath = /^\/payment\/checkout\/([0-9a-f-]{36})$/;
 const validTradeNo = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
 function matchingAmount(money, cents) {
@@ -20,28 +20,25 @@ function paymentDetails(order) {
   return { outTradeNo: order.id, name: '讲界 6 元周卡（7 天）', money: amountYuan(order.amount_cents) };
 }
 
-async function notificationParams(req, url) {
-  let fields = url.searchParams;
-  if (req.method === 'POST') {
-    if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return null;
-    let size = 0;
-    const chunks = [];
-    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-      size += chunk.length;
-      if (size > 16 * 1024) {
-        req.resume();
-        return null;
-      }
-      chunks.push(chunk);
+async function notificationParams(req) {
+  if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return null;
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 16 * 1024) {
+      req.resume();
+      return null;
     }
-    fields = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+    chunks.push(chunk);
   }
+  const fields = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
   const params = Object.fromEntries(fields);
   return [...fields.keys()].length === Object.keys(params).length ? params : null;
 }
 
 function audit(event, reason) {
-  console.warn(`[membership:epay] ${event}: ${reason}`);
+  console.warn(`[membership:alipay] ${event}: ${reason}`);
 }
 
 function text(res, status, data, contentType = 'text/plain; charset=utf-8') {
@@ -49,36 +46,39 @@ function text(res, status, data, contentType = 'text/plain; charset=utf-8') {
   res.end(data);
 }
 
-const returnPage = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>讲界支付</title><h1>支付结果处理中</h1><p>请切回讲界桌面端查看，支付结果将自动刷新。</p></html>';
+function htmlPage(title, body) {
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>讲界支付</title><h1>${title}</h1>${body}</html>`;
+}
+
+const neutralReturnPage = htmlPage('支付结果处理中', '<p>请切回讲界桌面端查看，支付结果将自动刷新。</p>');
 
 export function createPaymentHandlers(db, config, { json, read }) {
-  const opening = new Map();
   const passById = db.prepare('SELECT * FROM monthly_pass WHERE id=?');
   function orderView(order) {
     const status=order.status === 'pending' && Date.parse(order.expires_at) <= Date.now() ? 'expired' : order.status;
     const pending = status === 'pending';
-    const cashier = config?.mode === 'submit';
     return {
       orderId:order.id, plan:order.plan_code, amountYuan:amountYuan(order.amount_cents), status,
-      qrCode:pending && !cashier ? order.qr_code : null,
-      payUrl:pending ? (cashier ? epayCashierUrl(config,paymentDetails(order)) : order.pay_url) : null,
+      qrCode:null,
+      payUrl:pending && config?.publicBase ? `${config.publicBase}/payment/checkout/${order.id}` : null,
       expiresAt:order.expires_at,
       passStatus:passStatus(order.pass_id ? passById.get(order.pass_id) : null),
     };
   }
 
-  async function notify(req, res, url) {
+  async function notify(req, res) {
     function reject(reason) {
       audit('notify rejected', reason);
       text(res,400,'fail');
     }
     if (!config) return text(res,503,'fail');
-    const params=await notificationParams(req,url);
-    if (!params || !verifyEpaySign(params,config.key)) return reject('invalid_signature');
-    if (params.pid !== config.pid) return reject('merchant_mismatch');
-    if (params.trade_status !== 'TRADE_SUCCESS' || params.type !== config.payType) return reject('invalid_trade_status');
+    const params=await notificationParams(req);
+    if (!params || !verifyAlipayNotify(config,params)) return reject('invalid_signature');
+    if (params.app_id !== config.appId) return reject('merchant_mismatch');
+    if (!['TRADE_SUCCESS','TRADE_FINISHED'].includes(params.trade_status)
+        || params.out_biz_no || params.gmt_refund || params.refund_fee) return reject('invalid_trade_status');
     const order=getPaymentOrder(db,params.out_trade_no ?? '');
-    if (!order || !matchingAmount(params.money,order.amount_cents)) return reject('invalid_order_or_amount');
+    if (!order || !matchingAmount(params.total_amount,order.amount_cents)) return reject('invalid_order_or_amount');
     if (!validTradeNo(params.trade_no)) return reject('invalid_trade_no');
     try {
       fulfillPaymentOrder(db,order.id,params.trade_no);
@@ -88,28 +88,37 @@ export function createPaymentHandlers(db, config, { json, read }) {
     return text(res,200,'success');
   }
 
+  function checkoutPage(res, id) {
+    const order=getPaymentOrder(db,id);
+    const payable=order && order.status==='pending' && Date.parse(order.expires_at)>Date.now();
+    if (!config || !payable) {
+      return text(res,404,htmlPage('订单不可支付','<p>订单不存在、已支付或已过期，请返回讲界桌面端查看。</p>'),'text/html; charset=utf-8');
+    }
+    const details=paymentDetails(order);
+    const form=alipayPagePayForm(config,{outTradeNo:details.outTradeNo,subject:details.name,totalAmount:details.money});
+    return text(res,200,`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>讲界支付</title>${form}</html>`,'text/html; charset=utf-8');
+  }
+
+  function returnPage(req, res, url) {
+    const params=Object.fromEntries(url.searchParams);
+    if (!config || !params.sign || !params.out_trade_no) return text(res,200,neutralReturnPage,'text/html; charset=utf-8');
+    const order=getPaymentOrder(db,params.out_trade_no);
+    const verified=verifyAlipayNotify(config,params)
+      && params.app_id===config.appId && order && matchingAmount(params.total_amount,order.amount_cents);
+    if (!verified) {
+      audit('return rejected','invalid_signature_or_order');
+      return text(res,200,neutralReturnPage,'text/html; charset=utf-8');
+    }
+    // Sync return parameters are never proof of payment; fulfillment relies on notify or active query.
+    return text(res,200,htmlPage('支付结果确认中','<p>正在确认支付结果，请切回讲界桌面端查看，支付结果将自动刷新。</p>'),'text/html; charset=utf-8');
+  }
+
   async function checkout(req,res,id) {
     if (!config) return json(res,503,{error:'payment_unconfigured',message:'收款渠道尚未开通，暂不能购买周卡。'});
     const body=await read(req);
     if (body?.plan !== 'weekly_6') return json(res,400,{error:'invalid_plan',message:'请选择 6 元周卡。'});
-    let order=createPaymentOrder(db,id);
+    const order=createPaymentOrder(db,id);
     if (!order) return json(res,409,{error:'pass_active',message:'当前周卡仍有效，暂不能重复购买。'});
-    if (config.mode==='mapi' && order.status==='pending' && !order.pay_url && !order.qr_code) {
-      if (!opening.has(order.id)) {
-        const forwarded=req.headers['x-real-ip'];
-        const peer=req.socket.remoteAddress;
-        const ip=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(peer) && typeof forwarded==='string' && isIP(forwarded) ? forwarded : peer;
-        const payment=createEpayPayment(config,{
-          ...paymentDetails(order), clientIp:ip,
-        }).then(details => setPaymentDetails(db,order.id,details)).finally(() => opening.delete(order.id));
-        opening.set(order.id,payment);
-      }
-      try { order=await opening.get(order.id); }
-      catch {
-        audit('checkout failed','provider_request_failed');
-        return json(res,502,{error:'payment_unavailable',message:'支付渠道暂不可用，请稍后重试。'});
-      }
-    }
     return json(res,200,orderView(order));
   }
 
@@ -118,9 +127,9 @@ export function createPaymentHandlers(db, config, { json, read }) {
     if (!order || order.user_id!==id) return json(res,404,{error:'order_not_found',message:'订单不存在。'});
     if (config && claimOrderPoll(db,orderId)) {
       try {
-        const trade=await queryEpayOrder(config,orderId);
-        if (trade.paid && trade.outTradeNo===orderId && trade.type===config.payType
-            && validTradeNo(trade.tradeNo) && matchingAmount(trade.money,order.amount_cents)) {
+        const trade=await queryAlipayOrder(config,orderId);
+        if (trade.paid && trade.outTradeNo===orderId
+            && validTradeNo(trade.tradeNo) && matchingAmount(trade.totalAmount,order.amount_cents)) {
           fulfillPaymentOrder(db,orderId,trade.tradeNo);
         } else if (trade.paid) audit('query rejected','trade_mismatch');
       } catch {
@@ -134,11 +143,10 @@ export function createPaymentHandlers(db, config, { json, read }) {
   return {
     available:Boolean(config),
     publicRoute(req,res,url,path) {
-      if (path===notifyPath && ['GET','POST'].includes(req.method)) return notify(req,res,url);
-      if (path==='/payment/return' && req.method==='GET') {
-        text(res,200,returnPage,'text/html; charset=utf-8');
-        return true;
-      }
+      if (path===notifyPath && req.method==='POST') return notify(req,res);
+      const checkoutMatch=path.match(checkoutPath);
+      if (checkoutMatch && req.method==='GET') return checkoutPage(res,checkoutMatch[1]);
+      if (path==='/payment/return' && req.method==='GET') return returnPage(req,res,url);
       return false;
     },
     privateRoute(req,res,path,id) {

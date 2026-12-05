@@ -26,11 +26,11 @@ Node.js 24.15 或更新版本。`npm ci` 后设置以下环境变量并运行 `n
 
 商品为 6 元周卡，签发后有效 7 天，默认熔断预算 ¥5.10。金额与权益在服务端下单时写入订单。迁移旧库时保留已耗尽的卡状态。当前卡仍有效且额度未用尽时禁止叠加，额度用尽、到期或停用后可复购。
 
-- `EPAY_API_URL`、`EPAY_PID`、`EPAY_KEY` 从服务端注入。缺任一项时 `purchaseAvailable` 为 `false`，创建订单返回 `503 payment_unconfigured`。生产凭据由运营配置到权限为 0600 的 `/etc/jiangjie-membership-beta/service.env`。
-- `EPAY_PAY_TYPE` 默认 `alipay`。 `EPAY_MODE=mapi` 默认向 `mapi.php` POST 表单，使用返回的 `qrcode` 或 `payurl`。讲界公网使用 `EPAY_MODE=submit`，浏览器打开签名的 `submit.php` 欧云收银台，由欧云显示订单金额及支付宝扫码收款码。反向代理应覆盖 `X-Real-IP` 为连接方 IP，供 `mapi.php` 的 `clientip` 使用。
-- `EPAY_NOTIFY_URL`、`EPAY_RETURN_URL` 默认分别为公网站点加服务前缀的 `/api/payments/epay/notify`、`/payment/return`。回跳页只显示静态提示。异步通知支持 GET 和 POST 表单，校验签名、商户、成功状态、订单应付金额及交易号唯一性后履约。
+- `ALIPAY_APP_ID`、`ALIPAY_PRIVATE_KEY`（PKCS#1）、`ALIPAY_PUBLIC_KEY` 从服务端注入，`ALIPAY_GATEWAY` 默认 `https://openapi.alipay.com/gateway.do`。缺任一必填项时 `purchaseAvailable` 为 `false`，创建订单返回 `503 payment_unconfigured`。设置 `ALIPAY_SANDBOX=true` 且项目根存在 `.alipay-sandbox.json`（支付宝 Skill 生成，已 gitignore）时加载沙箱凭据，网关固定 `https://openapi-sandbox.dl.alipaydev.com/gateway.do`；生产 env 凭据优先。
+- 下单使用 `alipay.trade.page.pay`（`FAST_INSTANT_TRADE_PAY`），`payUrl` 指向本服务 `GET /payment/checkout/:id`，页面自动提交签名表单跳转支付宝收银台。另实现交易查询、退款、退款查询与关闭交易。
+- `ALIPAY_NOTIFY_URL`、`ALIPAY_RETURN_URL` 默认分别为公网站点加服务前缀的 `/api/payments/alipay/notify`、`/payment/return`。回跳页只显示静态提示，不作为支付依据。异步通知仅接受 POST 表单，RSA2 验签并校验 app_id、订单应付金额、`TRADE_SUCCESS`/`TRADE_FINISHED` 状态及交易号唯一性后幂等履约，成功返回 `success`。
 - `POST /api/orders` 接受 `{ "plan": "weekly_6" }`，复用同账号 15 分钟内的待付订单。 `GET /api/orders/:id` 只允许订单所属账号读取，每单主动查单间隔至少 5 秒。已验证的晚到付款若遇上有效周卡，先记为已付款待生效，现卡结束后由有效通知或可信主动查询发卡。
-- 桌面端本地渲染支付二维码并轮询订单，每 2.5 秒刷新状态，付款后更新会员权益。Bearer 凭证和待处理订单 ID 保存于权限为 0600 的会员本地文件，退出登录清除。
+- 桌面端打开订单 `payUrl` 收银台页面并轮询订单，每 2.5 秒刷新状态，付款后更新会员权益。Bearer 凭证和待处理订单 ID 保存于权限为 0600 的会员本地文件，退出登录清除。
 - 文本计费支持 `prompt_cache_hit_tokens` 缓存命中字段。直连供应商时按其实际用量格式和单价配置。
 
 先启动会员服务初始化数据库，再在服务本机用实际数据库路径运行运营命令：

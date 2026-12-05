@@ -39,7 +39,7 @@ export function createPaymentOrder(db, userId, now = Date.now()) {
     const { priceCents, budgetMicroCny } = weeklyConfig();
     const id = randomUUID();
     db.prepare(`INSERT INTO payment_order(id,user_id,plan_code,amount_cents,budget_micro_cny,duration_days,status,provider,created_at,expires_at)
-      VALUES (?,?,'weekly_6',?,?,7,'pending','epay',?,?)`)
+      VALUES (?,?,'weekly_6',?,?,7,'pending','alipay',?,?)`)
       .run(id, userId, priceCents, budgetMicroCny, new Date(now).toISOString(), new Date(now + 15 * 60000).toISOString());
     return getPaymentOrder(db, id);
   });

@@ -9,7 +9,7 @@ import { getMigrations } from 'better-auth/db/migration';
 import { setResponse } from 'better-call/node';
 import { currentPass, initializeMonthly, passStatus, transaction } from './monthly.mjs';
 import { calculateCostMicroCny, estimateUsage, extractUsage, readPricingConfig } from './billing.mjs';
-import { readEpayConfig } from './epay.mjs';
+import { readAlipayConfig } from './alipay.mjs';
 import { initializePaymentOrders } from './payment-orders.mjs';
 import { createPaymentHandlers } from './payment-http.mjs';
 
@@ -53,7 +53,7 @@ export async function createMembershipService(config) {
   if (prefix && !/^\/(?:[a-zA-Z0-9_-]+)(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix)) throw new Error('Invalid membership path prefix');
   const inviteRequired = config.inviteRequired === true;
   const openSignupGifts = Number.isInteger(config.openSignupGifts) && config.openSignupGifts >= 0 ? config.openSignupGifts : 0;
-  const paymentConfig = readEpayConfig(process.env,{baseUrl:config.baseURL,pathPrefix:prefix});
+  const paymentConfig = readAlipayConfig(process.env,{baseUrl:config.baseURL,pathPrefix:prefix});
   // An HTTP listener behind a reverse proxy can also have a loopback peer.
   const allowUnlimited = config.localTestUnlimited === true
     && new URL(config.baseURL).protocol === 'http:'

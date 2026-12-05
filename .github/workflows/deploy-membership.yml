@@ -7,7 +7,7 @@ on:
       - 'membership/server.mjs'
       - 'membership/billing.mjs'
       - 'membership/monthly.mjs'
-      - 'membership/epay.mjs'
+      - 'membership/alipay.mjs'
       - 'membership/payment-orders.mjs'
       - 'membership/payment-http.mjs'
       - 'membership/package.json'
@@ -61,7 +61,7 @@ jobs:
           from zipfile import ZIP_DEFLATED, ZipFile
 
           files = (
-              'server.mjs', 'billing.mjs', 'monthly.mjs', 'epay.mjs',
+              'server.mjs', 'billing.mjs', 'monthly.mjs', 'alipay.mjs',
               'payment-orders.mjs', 'payment-http.mjs', 'package.json', 'package-lock.json',
           )
           with ZipFile(sys.argv[1], 'w', compression=ZIP_DEFLATED) as bundle:
