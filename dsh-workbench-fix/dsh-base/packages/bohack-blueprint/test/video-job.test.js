@@ -118,7 +118,7 @@ test('installed Skill resumes after disconnect, reuses successful clips on submi
       if (++turns === 1) {
         assert.match(content[0].text, /冻结的视觉规则/)
         assert.match(content[0].text, /第三方制作规则/)
-        assert.match(content[0].text, /允许|替换或重画/)
+        assert.match(content[0].text, /每个已关联的原图须在对应段落通过路径引用/)
         assert.match(content[0].text, /data-protected-text/)
         assert.equal(registry.has('bash'), false)
         assert.match((await call('read_previous_scene', { id: 's1' })).html, /old/)
