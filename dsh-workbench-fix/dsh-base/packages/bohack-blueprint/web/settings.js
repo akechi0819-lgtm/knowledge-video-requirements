@@ -329,13 +329,24 @@
 // 原有风格面板继续复用现有导入和视频处理逻辑。
 window.BohackSettings.mountStylePanel(document.getElementById('pane-styles'))
 var styleFileName = '', videoPreviewUrl = ''
+function stylePackSummary(style){
+  const pack=style?.pack
+  if(!pack || typeof pack!=='object') return ''
+  const parts=[]
+  if(pack.palette && typeof pack.palette==='object') parts.push('色板 '+Object.values(pack.palette).filter(v=>typeof v==='string').slice(0,5).join(' '))
+  if(pack.typeScale && typeof pack.typeScale==='object') parts.push('字阶 '+Object.entries(pack.typeScale).map(([k,v])=>k+' '+v+'px').join(' / '))
+  if(pack.grid) parts.push('栅格 '+pack.grid)
+  if(pack.lineWeight) parts.push('线宽 '+pack.lineWeight)
+  if(pack.motionTendency) parts.push(pack.motionTendency)
+  return parts.join(' · ')
+}
 async function loadStyles(){
   const thread=state.threadId
   try {
     const data=await api('/bohack/api/styles'); if(thread!==state.threadId) return
     state.styleLibrary=data.styles; if(state.status) renderFilm(state.status)
     const visible=data.styles||[]
-    document.querySelector('#styleList').innerHTML=visible.map(style=>`<div class="leaf" style="margin-bottom:8px"><b>${esc(style.name)}</b> <span class="tag">${esc(styleKindLabel(style))}</span><p class="hint">${esc(style.summary || (style.description||'').split(/[。\n]/).find(Boolean) || '')}</p>${style.source?.kind==='builtin' || !['visual','style'].includes(style.kind)?'':`<details><summary>管理</summary><button class="sm ghost" data-style-edit="${esc(style.id)}">编辑</button><a href="/bohack/api/style-export?id=${encodeURIComponent(style.id)}${thread?'&amp;threadId='+encodeURIComponent(thread):''}" download="SKILL.md">导出</a><button class="sm ghost" data-style-remove="${esc(style.id)}">移除</button></details>`}</div>`).join('')
+    document.querySelector('#styleList').innerHTML=visible.map(style=>`<div class="leaf" style="margin-bottom:8px"><b>${esc(style.name)}</b> <span class="tag">${esc(styleKindLabel(style))}</span><p class="hint">${esc([style.summary || (style.description||'').split(/[。\n]/).find(Boolean) || '', stylePackSummary(style)].filter(Boolean).join(' · '))}</p>${style.source?.kind==='builtin' || !['visual','style'].includes(style.kind)?'':`<details><summary>管理</summary><button class="sm ghost" data-style-edit="${esc(style.id)}">编辑</button><a href="/bohack/api/style-export?id=${encodeURIComponent(style.id)}${thread?'&amp;threadId='+encodeURIComponent(thread):''}" download="SKILL.md">导出</a><button class="sm ghost" data-style-remove="${esc(style.id)}">移除</button></details>`}</div>`).join('')
     document.querySelector('#styleList').querySelectorAll('[data-style-edit]').forEach(b=>b.addEventListener('click',()=>{
       const item=data.styles.find(s=>s.id===b.dataset.styleEdit); if(!item) return
       const card=b.closest('.leaf'); card.innerHTML=`<input class="style-edit-name" value="${esc(item.name)}" style="width:100%"><textarea class="style-edit-text" style="width:100%;min-height:140px">${esc(item.description)}</textarea><button class="sm primary style-edit-save">保存</button><button class="sm ghost style-edit-cancel">取消</button>`

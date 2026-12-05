@@ -68,7 +68,7 @@ export async function apply(ctx) {
       })
       let handle
       try {
-        handle = host.spawn({ ...spec, cwd, env: { ...childEnvironment(spec.env), ...runtime.env }, signal: AbortSignal.any([spec.signal, runtime.signal].filter(Boolean)) })
+        handle = host.spawn({ ...spec, cwd, env: runtime.isolatedEnv ? runtime.env : { ...childEnvironment(spec.env), ...runtime.env }, signal: AbortSignal.any([spec.signal, runtime.signal].filter(Boolean)) })
       } catch (error) {
         log(null, error.message)
         throw error
@@ -104,6 +104,9 @@ export async function apply(ctx) {
     const runtime = executionRuntime(exec.agent)
     if (!runtime) return undefined
     try {
+      if (!runtime.isolatedEnv && ['web_search', 'web_fetch', 'read_image'].includes(exec.name)) {
+        return '此工具仅在分镜工程制作任务中启用。'
+      }
       const args = exec.arguments ?? {}
       const cwd = ctx.workingDirectory.get(exec.agent.session)
       if (args.sandbox_permissions !== undefined &&

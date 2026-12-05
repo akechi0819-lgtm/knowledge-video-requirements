@@ -92,11 +92,17 @@
                 name: '@deepseek-ai/dsh-tool-fs'
                 config:
                   applyPatch: true
-                  readImage: false
+                  readImage: true
               - id: tool-fs-search
                 name: '@deepseek-ai/dsh-tool-fs-search'
                 config:
                   sampleOverCapGlobResults: false
+              - id: tool-web
+                name: '@deepseek-ai/dsh-tool-web'
+                config:
+                  search: true
+                  fetch: true
+                  searchTimeoutMs: 60000
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-skill

@@ -371,6 +371,18 @@ export function createProduction(workspace, config = {}) {
     if (!await exists(path.join(film, 'final.mp4'))) return false
     if (mode === 'agent') {
       const dir = path.dirname(film), timings = path.join(dir, 'timings.json')
+      if (await exists(path.join(dir, '.skill-lane.json'))) {
+        if (!await exists(mapping) || !await exists(path.join(dir, 'shot-map.json'))) return false
+        const { verify } = await import('./skill-lane.js')
+        const system = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+          /^(?:path|systemroot|systemdrive|windir|comspec|programfiles(?:\(x86\))?|programdata|lang|lc_ctype|lc_all|ssl_cert_file|ssl_cert_dir|jiangjie_app_root)$/i.test(key)))
+        const env = { ...childEnvironment(system), HOME: path.join(dir, '.home'), TMPDIR: path.join(dir, '.tmp') }
+        const report = await verify(dir, {
+          env, localTypeAudit: true, video: path.join('film', 'final.mp4'), report: path.join('film', 'verify-report.json'),
+          ffmpeg: resolveTool('ffmpeg', process.env, kit), ffprobe: resolveTool('ffprobe', process.env, kit), expectAudio: true,
+        })
+        return report.pass === true && !report.hardErrors.length
+      }
       if (!await exists(timings)) return false
       try { await run(dir, 'WORK/modules/video/verify.mjs', [mapping, timings]) }
       catch (error) { if (error.code === 1) return false; throw error }

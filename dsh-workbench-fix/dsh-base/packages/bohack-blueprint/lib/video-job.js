@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createRequire } from 'node:module'
-import { appendJsonl } from './skill-runtime.js'
+import { appendJsonl, physicalPath } from './skill-runtime.js'
 import { runVideoAgent } from './video-agent.js'
 import { loadManagedSkillGuidance } from './managed-skill-guidance.js'
 import { defaultProcessGuidance } from './process-guidance.js'
@@ -182,6 +182,208 @@ export async function runVideoJob({ ctx, sessionId, dir, production, kit, settin
   const plans = Object.fromEntries(beats.map(beat => [beat.id, beat]))
   const timeline = buildTimelinePayload(fps, beats)
   await writeFile(timings, JSON.stringify({ fps, beats }, null, 2))
+  if (String(process.env.JIANGJIE_LANE || '').trim().toLowerCase() === 'skill') {
+    const {
+      scaffold, shotMap: exportShotMap, render: renderSkillLane, verify: verifySkillLane,
+      typeAudit, contact: makeContact, skillLanePrompt,
+    } = await import('./skill-lane.js')
+    let skillDir = selectedPackage?.directory
+    if (skillDir && !(await fileExists(path.join(skillDir, 'template', 'project.json')))) skillDir = null
+    skillDir = skillDir || process.env.JIANGJIE_SKILL_LANE_ROOT
+    if (!skillDir) throw new Error('JIANGJIE_LANE=skill 需要一个带 template/project.json 的制作方法 Skill。')
+    const pack = production.style?.pack
+    const skillStyle = {
+      ...(production.style || {}),
+      width: style.video.width, height: style.video.height, fps,
+      palette: pack?.palette || production.style?.palette,
+      fx: production.style?.fx,
+      pack,
+      skillDir,
+    }
+    const duration = Number(production.targetDurationSeconds) > 0 ? Number(production.targetDurationSeconds) : beats.at(-1).end
+    const ffmpegBin = ffmpeg || resolveTool('ffmpeg', process.env, kit)
+    async function hostAudio() {
+      const files = beats.map(beat => ({
+        file: path.join(audio, beat.id + '.mp3'),
+        delay: Math.round((beat.start + beat.audioStart) * 1000),
+      }))
+      const target = path.join(dir, 'host-audio.m4a')
+      const args = ['-y', '-v', 'error']
+      for (const file of files) args.push('-i', file.file)
+      const delays = files.map((file, index) => '[' + index + ':a]adelay=' + file.delay + '|' + file.delay + '[a' + index + ']').join(';')
+      const filter = files.length === 1
+        ? delays.replace(/\[a0\]$/, '[out]')
+        : delays + ';' + files.map((_, index) => '[a' + index + ']').join('') + 'amix=inputs=' + files.length + ':normalize=0:dropout_transition=0[out]'
+      args.push('-filter_complex', filter, '-map', '[out]', '-t', String(duration), '-c:a', 'aac', '-b:a', '192k', target)
+      await auditedExec(ffmpegBin, args, { maxBuffer: 16 * 1024 * 1024 })
+      return target
+    }
+    await onProgress?.('搭建 skill 工程')
+    const scaffolded = await measure('scaffold', () => scaffold(dir, production, skillStyle, {
+      skillDir, timings: beats, duration, assets, reset: !resume, name: production.topic, nodeModules: path.join(kit, 'node_modules'),
+    }))
+    const audioTrack = await measure('audio-mix', hostAudio)
+    const taskHome = path.join(dir, '.home')
+    const taskTmp = path.join(dir, '.tmp')
+    const catalogRoot = path.join(dir, '.dsh', 'skills')
+    await Promise.all([taskHome, taskTmp, catalogRoot].map(directory => mkdir(directory, { recursive: true, mode: 0o700 })))
+    const system = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+      /^(?:path|systemroot|systemdrive|windir|comspec|programfiles(?:\(x86\))?|programdata|lang|lc_ctype|lc_all|ssl_cert_file|ssl_cert_dir|jiangjie_app_root)$/i.test(key)))
+    const runtime = {
+      home: taskHome,
+      dir: physicalPath(dir),
+      tmp: physicalPath(taskTmp),
+      catalogRoot,
+      env: {
+        ...childEnvironment(system, [process.execPath, python, ffmpegBin, ffprobe]),
+        HOME: taskHome, TMPDIR: taskTmp, TMP: taskTmp, TEMP: taskTmp,
+        XDG_CACHE_HOME: path.join(taskHome, '.cache'),
+        JIANGJIE_SKILL_DIR: skillDir,
+        NODE_PATH: path.join(kit, 'node_modules'),
+        ...(style.paths.edge && { VIDEO_BROWSER: style.paths.edge }),
+        ...(style.paths.playwright && { VIDEO_PLAYWRIGHT: style.paths.playwright }),
+        ...(style.paths.ffmpeg && { VIDEO_FFMPEG: style.paths.ffmpeg }),
+        ...(style.paths.ffprobe && { VIDEO_FFPROBE: style.paths.ffprobe }),
+      },
+      readRoots: [dir, skillDir, taskTmp].map(physicalPath),
+      names: new Set(),
+      isolatedEnv: true,
+      processes: new Set(),
+    }
+    const submitSkill = async () => {
+      const issues = []
+      const sceneDir = path.join(dir, 'src', 'scenes')
+      const read = async file => readFile(file, 'utf8').then(text => text.trim()).catch(error => {
+        if (error.code === 'ENOENT') return ''
+        throw error
+      })
+      if (!(await read(path.join(dir, 'storyboard.md')))) issues.push('还没有 storyboard.md，或内容为空；先定稿分镜再写代码')
+      if (!(await read(path.join(dir, 'notes.md')))) issues.push('还没有 notes.md；用一句话说明这部片子怎么动，并记录外部来源与许可')
+      let scenes = []
+      try { scenes = await readdir(sceneDir) } catch (error) { if (error.code !== 'ENOENT') throw error }
+      if (!scenes.some(name => name.endsWith('.js') && name !== 'index.js')) issues.push('src/scenes/ 还没有场景模块')
+      const index = await read(path.join(sceneDir, 'index.js'))
+      const registry = index.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+      if (!/export\s+default\s*\[/.test(registry) || /export\s+default\s*\[\s*\]/.test(registry)) issues.push('src/scenes/index.js 还没有注册场景')
+      const outputContact = path.join(dir, 'out', 'contact.png')
+      const contactFile = await fileExists(outputContact) ? outputContact : path.join(dir, 'contact.png')
+      const contactBytes = await readFile(contactFile).catch(error => {
+        if (error.code === 'ENOENT') return Buffer.alloc(0)
+        throw error
+      })
+      if (!contactBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) issues.push('contact.png 缺失或不是 PNG；先跑 render --contact，并真的看图')
+      const audit = await typeAudit(dir, { skillDir, min: 34, env: runtime.env })
+      if (!audit.ok) {
+        const detail = audit.violations.slice(0, 5).map(item => item.size + 'px ' + item.file + ':' + item.line).join('、') || audit.stdout.slice(0, 300)
+        issues.push('字号低于 34px：' + detail)
+      }
+      if (issues.length) return { ok: false, message: issues.join('；') }
+      return { ok: true, message: '分镜、场景、联系表与字号检查已通过。宿主会在提交后收片、统一编码并混入宿主音轨。' }
+    }
+    const tools = [{
+      name: 'submit',
+      description: '提交本次制作：检查 storyboard.md、src/scenes、contact.png 与 34px 字号；失败会返回需要补的项。',
+      parameters: schema({}),
+      execute: submitSkill,
+    }, {
+      // 无人值守：把提问变成「按推荐项自己决定」，避免会话停在那里等回答。
+      name: 'ask_user_question',
+      description: '本轮无人值守。调用不会真的问人，只会返回「按第一个选项自行决定并继续」。',
+      parameters: schema({}),
+      execute: async () => ({
+        ok: true,
+        message: '没有人在线。按第一个选项（推荐项）自行决定并继续；不要再提问，把决定写进 notes.md。',
+      }),
+    }]
+    const prompt = skillLanePrompt({
+      dir, skillDir, production, style: skillStyle, beats, duration,
+      width: style.video.width, height: style.video.height, fps,
+      project: scaffolded.project, assets: scaffolded.assets, audio: audioTrack,
+    })
+    await measure('agent', () => runVideoAgent({
+      ctx, sessionId, cwd: dir, model, provider, reasoningEffort, prompt, tools,
+      onProgress, onTiming: timing, preset: 'bohack-skill-runner', runtime, submitTool: 'submit',
+      statusText: '按制作方法制作视频',
+      retryInstruction: async () => '继续本次制作：先读 .skill/SKILL.md，按流程补完 storyboard.md、src/scenes、contact.png 与 notes.md；最后跑一次 type-audit 后调用 submit。',
+    }))
+    const audit = await typeAudit(dir, { skillDir, min: 34, env: runtime.env })
+    if (!audit.ok) {
+      const detail = audit.violations.slice(0, 5).map(item => item.size + 'px ' + item.file + ':' + item.line).join('、')
+      throw new Error('场景字号未通过 34px 检查：' + (detail || audit.stdout.slice(0, 300)))
+    }
+    const map = await exportShotMap(dir, { timings: beats, production, duration })
+    let finalPath = path.join(dir, 'out', 'final.mp4')
+    const needsRender = !(await fileExists(finalPath))
+    if (needsRender) {
+      await onProgress?.('渲染成片')
+      const rendered = await measure('render-compose', () => renderSkillLane(dir, {
+        skillDir, audio: audioTrack, fps, duration, contact: false, env: runtime.env,
+        engine: process.env.JIANGJIE_SKILL_ENGINE || undefined,
+        chunkFrames: Number(process.env.JIANGJIE_SKILL_CHUNK_FRAMES) || undefined,
+        ffmpeg: ffmpegBin,
+      }))
+      finalPath = rendered.final
+    } else {
+      // The agent may have rendered before the host track existed; re-encode
+      // from the cached frames when the delivered file has no audio stream.
+      const probe = await auditedExec(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', finalPath], { maxBuffer: 4 * 1024 * 1024 }).catch(() => null)
+      let streams = []
+      try { streams = JSON.parse(probe?.stdout || '{}').streams || [] } catch { /* treat as no audio */ }
+      const hasAudio = streams.some(stream => stream.codec_type === 'audio')
+      if (!hasAudio) {
+        await onProgress?.('混入宿主音轨')
+        const rendered = await measure('render-compose', () => renderSkillLane(dir, {
+          skillDir, audio: audioTrack, fps, duration, contact: false, env: runtime.env,
+          engine: process.env.JIANGJIE_SKILL_ENGINE || undefined,
+          chunkFrames: Number(process.env.JIANGJIE_SKILL_CHUNK_FRAMES) || undefined,
+          ffmpeg: ffmpegBin,
+        }))
+        finalPath = rendered.final
+      }
+    }
+    let contactPath = await fileExists(path.join(dir, 'out', 'contact.png')) ? path.join(dir, 'out', 'contact.png')
+      : await fileExists(path.join(dir, 'contact.png')) ? path.join(dir, 'contact.png') : null
+    if (!contactPath) {
+      await onProgress?.('生成联系表')
+      contactPath = (await measure('contact', () => makeContact(dir, {
+        skillDir, engine: process.env.JIANGJIE_SKILL_ENGINE || undefined, ffmpeg: ffmpegBin, env: runtime.env,
+      }))).contact
+    }
+    await rm(film, { recursive: true, force: true })
+    await mkdir(film, { recursive: true })
+    await copyFile(finalPath, path.join(film, 'final.mp4'))
+    if (contactPath) await copyFile(contactPath, path.join(film, 'contact.png'))
+    await copyFile(path.join(dir, 'shot-map.json'), path.join(film, 'shot-map.json'))
+    for (const name of ['storyboard.md', 'notes.md']) {
+      if (await fileExists(path.join(dir, name))) await copyFile(path.join(dir, name), path.join(film, name))
+    }
+    const mapping = {
+      final_video: 'final.mp4',
+      target_duration_sec: map.duration,
+      final_duration_sec: map.duration,
+      segments: map.shots.map(shot => ({
+        id: shot.shotId || shot.id,
+        blueprint_id: shot.id,
+        title: shot.title || shot.id,
+        narration: shot.narration || '',
+        start_sec: shot.start,
+        end_sec: shot.end,
+        duration_sec: shot.end - shot.start,
+        samples: [0.25, 0.75].map(fraction => ({
+          fraction,
+          time: shot.start + (shot.end - shot.start) * fraction,
+          shotId: shot.id,
+        })),
+      })),
+    }
+    await writeFile(path.join(film, 'mapping.json'), JSON.stringify(mapping, null, 2))
+    const report = await measure('verify', () => verifySkillLane(dir, {
+      video: path.join('film', 'final.mp4'), report: path.join('film', 'verify-report.json'),
+      skillDir, ffmpeg: ffmpegBin, ffprobe, expectAudio: true, env: runtime.env,
+    }))
+    if (!report.pass) throw new Error('成片未通过 skill 校验：' + report.hardErrors.slice(0, 3).join('；'))
+    return { scenes: path.join(dir, 'src', 'scenes'), film }
+  }
   const prepared = { ...production, sections: production.sections.map(s => ({ ...s, scene: `${s.id}.html` })) }
   await writeFile(path.join(scenes, 'production.json'), JSON.stringify(prepared, null, 2))
   const pendingFilm = path.join(dir, '.film-render')
